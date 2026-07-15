@@ -1,0 +1,71 @@
+use canon::{typst::convert, Mode, Tier3Kind};
+
+fn pretty(src: &str) -> String {
+    convert(src, Mode::Pretty).output
+}
+fn ascii(src: &str) -> String {
+    convert(src, Mode::Ascii).output
+}
+
+#[test]
+fn forward_name_to_glyph() {
+    assert_eq!(pretty("$dot$"), "$⋅$");
+    assert_eq!(pretty("$arrow$"), "$→$");
+    assert_eq!(pretty("$alpha$"), "$α$");
+    // deprecated input spelling still resolves (eval source is authoritative)
+    assert_eq!(pretty("$tack.b.double$"), "$⫪$");
+}
+
+#[test]
+fn scope_is_math_only() {
+    // prose and code identifiers named like symbols are untouched
+    assert_eq!(pretty("alpha and dot here"), "alpha and dot here");
+    assert_eq!(pretty("#let alpha = 1"), "#let alpha = 1");
+    assert_eq!(pretty("prose $alpha$ back"), "prose $α$ back");
+}
+
+#[test]
+fn unknown_name_unchanged() {
+    assert_eq!(pretty("$king$"), "$king$");
+    assert_eq!(pretty("$foo.bar$"), "$foo.bar$");
+}
+
+#[test]
+fn reverse_glyph_to_name() {
+    assert_eq!(ascii("$α$"), "$alpha$");
+    assert_eq!(ascii("$→$"), "$arrow$");
+    // reverse picks the canonical name, never a deprecated one
+    assert_eq!(ascii("$⫪$"), "$tack.bb$");
+}
+
+#[test]
+fn round_trip() {
+    for src in ["$alpha$", "$arrow$", "$dot.triple$"] {
+        assert_eq!(pretty(&ascii(&pretty(src))), pretty(src));
+    }
+}
+
+#[test]
+fn ascii_is_total_or_error() {
+    // multi-glyph run parses as one MathIdent — not converted, but must be reported
+    let multi = convert("$αβ$", Mode::Ascii);
+    assert_eq!(multi.output, "$αβ$"); // untouched, since it fails atomically upstream
+    assert_eq!(multi.tier3.len(), 1);
+    assert!(matches!(multi.tier3[0].kind, Tier3Kind::NotImplemented));
+
+    // a non-ASCII glyph in prose has no output-preserving ASCII form
+    let prose = convert("café", Mode::Ascii);
+    assert_eq!(prose.tier3.len(), 1);
+    assert!(matches!(prose.tier3[0].kind, Tier3Kind::Irreducible));
+
+    // a fully-convertible file yields no tier-3 sites
+    assert!(convert("$α$ and $→$", Mode::Ascii).tier3.is_empty());
+}
+
+#[test]
+fn deny_list_asymmetry() {
+    // forward refuses the ASCII-confusable capital (Alpha↛Α)…
+    assert_eq!(pretty("$Alpha$"), "$Alpha$");
+    // …but the reverse of the glyph is still available (Α→Alpha)
+    assert_eq!(ascii("$Α$"), "$Alpha$");
+}
