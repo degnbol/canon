@@ -60,17 +60,20 @@ fn symbols(
             // Reverse glyph→name. A lone literal glyph is a `MathText` leaf whose text
             // is a reverse-map key; anything else non-ASCII is left for `residuals`.
             // The name is a `MathIdent`, so it fuses with a neighbour that continues an
-            // identifier: a trailing ident char (`dash10`), a `.`+letter modifier
-            // (`dash.x`), or a convertible glyph that itself becomes letters (`α–β`). Pad
-            // the name with a space against any such neighbour; math ignores the space in
-            // layout. `$` fails the predicate, so a boundary glyph (`$–$`) gets no space —
-            // a space just inside `$…$` would flip inline to block math.
+            // identifier or turns the name into a call: a trailing ident char (`dash10`),
+            // a `.`+letter modifier (`dash.x`), a following `(` (an accent name like `dash`
+            // is callable, so `dash(b)` applies the accent instead of rendering `–(b)`), or
+            // a convertible glyph that itself becomes letters (`α–β`). Pad the name with a
+            // space against any such neighbour; math ignores the space in layout. `$` fails
+            // the predicate, so a boundary glyph (`$–$`) gets no space — a space just inside
+            // `$…$` would flip inline to block math.
             (Mode::Ascii, SyntaxKind::MathText) => {
                 let text = node.get().full_text();
                 if let Some(name) = map().reverse.get(text.as_str()) {
                     let range = node.range();
-                    let needs_pad =
-                        |c: char| c.is_ascii_alphanumeric() || c == '.' || !c.is_ascii();
+                    let needs_pad = |c: char| {
+                        c.is_ascii_alphanumeric() || c == '.' || c == '(' || !c.is_ascii()
+                    };
                     let before = src[..range.start].chars().next_back();
                     let after = src[range.end..].chars().next();
                     let mut replacement = String::new();

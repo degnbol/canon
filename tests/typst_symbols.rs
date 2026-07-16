@@ -44,12 +44,14 @@ fn reverse_pads_against_fusion() {
     // ident; a space separates them (invisible in math layout, verified by the oracle).
     // A digit neighbour pads (5, 10); two convertible-glyph neighbours each pad, so the
     // shared gap is a harmless double space (α–β, ≤≥); `.`+letter would reparse as a
-    // field-access modifier (`dash.x`), so the `.` pads too.
+    // field-access modifier (`dash.x`), so the `.` pads too; a following `(` would turn
+    // the accent name into a call (`dash(b)` applies the accent), so it pads too.
     assert_eq!(ascii("$5–10$"), "$5 dash 10$");
     assert_eq!(ascii("$10–$"), "$10 dash$");
     assert_eq!(ascii("$α–β$"), "$alpha  dash  beta$");
     assert_eq!(ascii("$≤≥$"), "$lt.eq  gt.eq$");
     assert_eq!(ascii("$–.x$"), "$dash .x$");
+    assert_eq!(ascii("$–(b)$"), "$dash (b)$");
 }
 
 #[test]

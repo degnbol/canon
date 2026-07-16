@@ -3,9 +3,9 @@
 Two disjoint conversions over one parse: **symbols** (math scope) and
 **punctuation** (text scope). They never touch the same bytes.
 
-Engine: the `typst-syntax` crate for structure **plus the `typst` library's
-realization layer** for the quote safety predicate (no CST — tree-sitter or
-`typst-syntax` — exposes smartquote resolution; it is realization-level).
+Engine: the `typst-syntax` crate for structure, plus a verbatim port of typst's
+`SmartQuoter` for the quote safety predicate — smartquote resolution is realization-level,
+so no CST (tree-sitter or `typst-syntax`) exposes it.
 
 > **`typst-syntax` node kinds.** Math scope is verified against typst-syntax 0.15.0:
 > the scope node is `Equation`; forward targets are `MathIdent` (bare names) and
@@ -29,11 +29,13 @@ glyph→name (subject to the reverse policy and confusability deny-list — see
   module is just "walk math scope, look up node text, splice."
 
 **Reverse safety predicate (padding).** A reverse name is a `MathIdent`; spliced at the
-glyph's exact range it fuses with any neighbour that continues an identifier —
-`$5–10$`→`$5dash10$` (`unknown variable`), `$≤≥$`→`$lt.eqgt.eq$`, or `$–.x$`→`$dash.x$`
-(a field-access modifier lookup). The module pads the name with a space against a
-neighbouring source char that satisfies `is_ascii_alphanumeric() || '.' || !is_ascii()`
-(the last covers a convertible-glyph neighbour that itself becomes letters, e.g. `α–β`).
+glyph's exact range it fuses with any neighbour that continues an identifier or forms a
+call — `$5–10$`→`$5dash10$` (`unknown variable`), `$≤≥$`→`$lt.eqgt.eq$`, `$–.x$`→`$dash.x$`
+(a field-access modifier lookup), or `$–(b)$`→`$dash(b)$` (an accent name is callable, so
+this applies the `dash` accent to `b` — a silent wrong render). The module pads the name
+with a space against a neighbouring source char that satisfies
+`is_ascii_alphanumeric() || '.' || '(' || !is_ascii()` (the last covers a convertible-glyph
+neighbour that itself becomes letters, e.g. `α–β`).
 Math ignores the space in layout, so the render is unchanged. `$`, `_`, `^`, delimiters,
 and whitespace fail the predicate and get no space — critically `$`, since a space just
 inside `$…$` flips inline to block math (a layout change the PDF-text oracle cannot see,
@@ -53,7 +55,7 @@ Targets (verified against typst 0.15.0):
 | `“ ” ‘ ’` | `" '` | quotes — context-dependent (Quoter) |
 | `–` | `--` | en dash — dash chunking |
 | `—` | `---` | em dash |
-| `…` | `...` | ellipsis — unconditionally safe |
+| `…` | `...` | ellipsis — safe except right after a `.` |
 
 ### Scope (structural)
 
@@ -67,7 +69,10 @@ Targets (verified against typst 0.15.0):
 ### Safety predicate (required — context-dependent)
 
 Rewrite a glyph only when its ASCII spelling, given immediate neighbours,
-re-renders identically. Reimplement typst's rules or depend on the `typst` lib.
+re-renders identically — via a verbatim port of typst's `SmartQuoter`, not a dependency
+(it's buried in `typst-library`'s full render stack, and the lib couldn't supply the
+paragraph reading-order the predicate needs anyway; the port stays version-locked and
+oracle-guarded).
 
 - **Quotes** resolve at realization (Quoter), not from the glyph — to
   opening/closing/apostrophe/**prime**. Do **not** straighten:
@@ -99,6 +104,6 @@ re-renders identically. Reimplement typst's rules or depend on the `typst` lib.
 - Output-preservation assertion: compile before vs after, compare **rendered text**.
 - Symbol cases: `$dot$`→`$⋅$`, `$arrow$`→`$→$`, `$tack.b.double$`→`$⫪$`; negative
   `$king$` unchanged; round-trip and deny-list asymmetry.
-- Reverse padding: fusion fixtures (`$5–10$`, `$α–β$`, `$≤≥$`, `$–.x$`, `$10–$`) compile
+- Reverse padding: fusion fixtures (`$5–10$`, `$α–β$`, `$≤≥$`, `$–.x$`, `$10–$`, `$–(b)$`) compile
   and render identically under `--ascii`; boundary/block invariant (`$–$`→`$dash$`, no
   space) is a **unit** assertion — the oracle is blind to an inline↔block flip.

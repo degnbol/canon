@@ -52,8 +52,9 @@ needs_pad(c) = c.is_ascii_alphanumeric() || c == '.' || !c.is_ascii()
 
 The name is a `MathIdent`, so fusion is **name-then-continue**: it happens when the
 following char continues an identifier (`dash10`), starts a field-access modifier
-(`.`+letter → `dash.x`, a symbol-modifier lookup), or is a convertible glyph that becomes
-letters. `needs_pad` covers all three.
+(`.`+letter → `dash.x`, a symbol-modifier lookup), opens a call (`(` → `dash(b)`, since
+accent names like `dash` are callable), or is a convertible glyph that becomes letters.
+`needs_pad` covers all four.
 
 - **Pads against `.`** — `$–.x$` → `$dash.x$` reparses as `MathFieldAccess dash.x` →
   `unknown symbol modifier`; `$dash .x$` renders identically (verified). `.`+digit
@@ -69,8 +70,14 @@ letters. `needs_pad` covers all three.
   neighbour is *not* convertible it is a tier-3 residual → atomic fail → nothing is
   written, so a superfluous space there is irrelevant. Padding non-ASCII is therefore
   either necessary or harmless.
-- **Never pads against `$`, `_`, `^`, `(`, whitespace, or operators** (ASCII
-  non-alphanumeric, excluding `.`). Two consequences:
+- **Pads against a following `(`** — an accent name is a callable function, so `$–(b)$`
+  → `$dash(b)$` applies the `dash` accent to `b` (renders `b̄`) instead of `–(b)`; a
+  silent source→wrong-render corruption. `$dash (b)$` renders identically to `$–(b)$`
+  (verified). A *preceding* `(` doesn't fuse, but the symmetric space (`$( dash)$`) is
+  pixel-identical (verified), so the symmetric rule keeps it. `[` does *not* form a call
+  in math (`$dash[b]$` ≡ `$–[b]$`, verified), so it is not padded.
+- **Never pads against `$`, `_`, `^`, whitespace, or operators** (ASCII non-alphanumeric,
+  excluding `.` and `(`). Two consequences:
   - No fusion risk exists there (`$dash$`, `dash_2`/`dash^2` = dash-sub/superscript-2 all
     parse correctly — verified).
   - **`$` boundary safety.** A space immediately inside `$…$` flips inline math to a

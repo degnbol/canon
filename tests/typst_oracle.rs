@@ -34,6 +34,7 @@ fn render(src: &str) -> Option<String> {
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout).replace(['\n', ' '], "");
+    let _ = std::fs::remove_file(&pdf); // temp cleanup — a stale leftover is harmless
     Some(text)
 }
 
@@ -66,7 +67,7 @@ fn ascii_reverse_padding_preserves_render() {
     // produced broken source) before the padding fix — assert the padded output still
     // compiles and renders identically. The `$–$`→`$dash$` block/inline invariant is NOT
     // here: pdftotext strips positioning, so it can't see the flip (unit test guards it).
-    let fixtures = ["$5–10$", "$α–β$", "$≤≥$", "$–.x$", "$10–$"];
+    let fixtures = ["$5–10$", "$α–β$", "$≤≥$", "$–.x$", "$10–$", "$–(b)$"];
     let Some(_) = render("probe") else {
         eprintln!("SKIP typst_oracle: `typst`/`pdftotext` not on PATH");
         return;
