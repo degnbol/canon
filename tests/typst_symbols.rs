@@ -39,6 +39,30 @@ fn reverse_glyph_to_name() {
 }
 
 #[test]
+fn reverse_pads_against_fusion() {
+    // A name landing against an ident-continuing neighbour would fuse into one broken
+    // ident; a space separates them (invisible in math layout, verified by the oracle).
+    // A digit neighbour pads (5, 10); two convertible-glyph neighbours each pad, so the
+    // shared gap is a harmless double space (α–β, ≤≥); `.`+letter would reparse as a
+    // field-access modifier (`dash.x`), so the `.` pads too.
+    assert_eq!(ascii("$5–10$"), "$5 dash 10$");
+    assert_eq!(ascii("$10–$"), "$10 dash$");
+    assert_eq!(ascii("$α–β$"), "$alpha  dash  beta$");
+    assert_eq!(ascii("$≤≥$"), "$lt.eq  gt.eq$");
+    assert_eq!(ascii("$–.x$"), "$dash .x$");
+}
+
+#[test]
+fn reverse_no_pad_at_safe_boundaries() {
+    // `$` fails the predicate — a space just inside `$…$` flips inline to block math,
+    // which the render oracle cannot catch (pdftotext strips positioning).
+    assert_eq!(ascii("$–$"), "$dash$");
+    // sub/superscript operators don't continue the ident, so no fusion, no pad
+    assert_eq!(ascii("$–_2$"), "$dash_2$");
+    assert_eq!(ascii("$–^2$"), "$dash^2$");
+}
+
+#[test]
 fn round_trip() {
     for src in ["$alpha$", "$arrow$", "$dot.triple$"] {
         assert_eq!(pretty(&ascii(&pretty(src))), pretty(src));

@@ -14,10 +14,19 @@ Consolidates and **supersedes** four earlier plans (now deleted):
 (see [specs/migration.md](specs/migration.md)).
 
 **Built:** the generator (`rules.py` → `symbols-typst.json`), the shared crate (CLI
-modes/output, edit-splice, extension dispatch, `--ascii` atomic-fail), and the typst
-**symbol** sweep (math scope, both directions) with tests. **Pending:** typst
-punctuation, latex, julia (incl. its tier-2/3 logic), latex/julia map generation, and
-the migration (ast-grep removal, nvim repoint, install/completion).
+modes/output, edit-splice, extension dispatch, `--ascii` atomic-fail), the typst
+**symbol** sweep (math scope, both directions), and typst **punctuation** for dashes and
+ellipsis (text scope, both modes), all with tests. **Pending:** typst punctuation
+*quotes* (need paragraph-realization state — see below), latex, julia (incl. its
+tier-2/3 logic), latex/julia map generation, and the migration (ast-grep removal, nvim
+repoint, install/completion).
+
+**Versions — track current.** Built against typst-syntax **0.15.0** (current release;
+typst CLI 0.15.0 is the test oracle). Not pinned — bump to each new typst release. The
+one lockstep constraint: the quote predicate is a verbatim port of typst's `SmartQuoter`
+(`typst-library/src/text/smartquote.rs`) — a self-contained zero-lookahead state
+machine, *not* the layout/PDF stack — so re-check that ~50-line function against upstream
+when bumping (the oracle tests catch a drift).
 
 **Sibling, not part of `canon`:** the Julia `inline↔function` toggle lives in the
 nvim config (`PLAN-julia-fndef-toggle.md`) — it is a cursor point-op with no
@@ -60,7 +69,7 @@ edit-splice by descending byte offset, preview/apply/stdin, tests).
 
 | ext | module | engine | conversions |
 |-----|--------|--------|-------------|
-| `.typ` | typst | `typst-syntax` crate + the `typst` lib (realization/Quoter for the quote predicate) | symbols (math scope) + punctuation (text scope) |
+| `.typ` | typst | `typst-syntax` 0.15.0 + a verbatim port of typst's `SmartQuoter` (the quote predicate; a standalone state machine, not the layout stack) | symbols (math scope) + punctuation (text scope) |
 | `.tex` | latex | tree-sitter-latex crate | symbols (math scope) |
 | `.jl` | julia | tree-sitter-julia crate | operators (ASCII↔unicode) |
 

@@ -4,26 +4,34 @@ use crate::{Conversion, Mode, Tier3, Tier3Kind};
 use std::ops::Range;
 use typst_syntax::{parse, LinkedNode, SyntaxKind};
 
-/// Canonicalize typst source. Currently the symbol sweep (math scope): name↔glyph
-/// under `--pretty`/`--ascii`. Punctuation (text scope) is a separate future pass.
+/// Canonicalize typst source. Two disjoint conversions over one parse: the symbol
+/// sweep (math scope, name↔glyph, mode-dependent) and punctuation (text scope,
+/// glyph→ASCII, both modes). They never touch the same bytes. Quotes are not yet
+/// handled — they need paragraph-level realization state (see `punct`).
 pub fn convert(src: &str, mode: Mode) -> Conversion {
     let root = parse(src);
+    let node = LinkedNode::new(&root);
     let mut edits = Vec::new();
     let mut equations = Vec::new();
-    symbols(&LinkedNode::new(&root), false, mode, &mut edits, &mut equations);
+    symbols(&node, src, false, mode, &mut edits, &mut equations);
+    punct(&node, src, &mut edits);
     // --ascii is total-or-error: any non-ASCII the sweep didn't convert is a tier-3
     // site. --pretty carries no such obligation.
     let tier3 = match mode {
         Mode::Ascii => residuals(src, &edits, &equations),
         Mode::Pretty => Vec::new(),
     };
-    Conversion { output: splice(src, edits), tier3 }
+    Conversion {
+        output: splice(src, edits),
+        tier3,
+    }
 }
 
 /// Walk the tree, rewriting name↔glyph only within `Equation` (math) scope, and
 /// recording equation ranges so `residuals` can classify leftover non-ASCII by scope.
 fn symbols(
     node: &LinkedNode,
+    src: &str,
     in_math: bool,
     mode: Mode,
     edits: &mut Vec<Edit>,
@@ -40,7 +48,10 @@ fn symbols(
             (Mode::Pretty, SyntaxKind::MathFieldAccess | SyntaxKind::MathIdent) => {
                 let name = node.get().full_text();
                 if let Some(glyph) = map().forward.get(name.as_str()) {
-                    edits.push(Edit { range: node.range(), replacement: glyph.clone() });
+                    edits.push(Edit {
+                        range: node.range(),
+                        replacement: glyph.clone(),
+                    });
                 }
                 if node.kind() == SyntaxKind::MathFieldAccess {
                     return; // component idents are part of the matched name
@@ -48,18 +59,139 @@ fn symbols(
             }
             // Reverse glyph→name. A lone literal glyph is a `MathText` leaf whose text
             // is a reverse-map key; anything else non-ASCII is left for `residuals`.
+            // The name is a `MathIdent`, so it fuses with a neighbour that continues an
+            // identifier: a trailing ident char (`dash10`), a `.`+letter modifier
+            // (`dash.x`), or a convertible glyph that itself becomes letters (`α–β`). Pad
+            // the name with a space against any such neighbour; math ignores the space in
+            // layout. `$` fails the predicate, so a boundary glyph (`$–$`) gets no space —
+            // a space just inside `$…$` would flip inline to block math.
             (Mode::Ascii, SyntaxKind::MathText) => {
                 let text = node.get().full_text();
                 if let Some(name) = map().reverse.get(text.as_str()) {
-                    edits.push(Edit { range: node.range(), replacement: name.clone() });
+                    let range = node.range();
+                    let needs_pad =
+                        |c: char| c.is_ascii_alphanumeric() || c == '.' || !c.is_ascii();
+                    let before = src[..range.start].chars().next_back();
+                    let after = src[range.end..].chars().next();
+                    let mut replacement = String::new();
+                    if before.is_some_and(needs_pad) {
+                        replacement.push(' ');
+                    }
+                    replacement.push_str(name);
+                    if after.is_some_and(needs_pad) {
+                        replacement.push(' ');
+                    }
+                    edits.push(Edit { range, replacement });
                 }
             }
             _ => {}
         }
     }
     for child in node.children() {
-        symbols(&child, in_math, mode, edits, equations);
+        symbols(&child, src, in_math, mode, edits, equations);
     }
+}
+
+/// Rewrite typographic punctuation to ASCII inside text (prose) scope, in both modes.
+/// `Text` nodes are exactly content prose — math is `MathText`, code strings are `Str`,
+/// comments are their own leaves — so restricting to `Text` protects those for free.
+/// The one exception is raw (`` `…` ``/```` ```…``` ````), whose body is also `Text`; we
+/// skip its subtree.
+///
+/// Only conversions decidable from immediate neighbours are done here; quotes need
+/// paragraph-realization state (typst's `SmartQuoter` resolves an ASCII quote to
+/// open/close/apostrophe/prime from the flattened preceding text and a per-paragraph
+/// nesting stack) and are left for a dedicated pass.
+fn punct(node: &LinkedNode, src: &str, edits: &mut Vec<Edit>) {
+    if node.kind() == SyntaxKind::Raw {
+        return; // raw body is `Text` but verbatim — never rewrite it
+    }
+    if node.kind() == SyntaxKind::Text {
+        dashes_and_ellipsis(src, node.range(), edits);
+    }
+    for child in node.children() {
+        punct(&child, src, edits);
+    }
+}
+
+/// Push edits for en/em dashes and ellipses in the `Text` leaf at byte range `leaf` of
+/// `src`. `leaf` locates the run scan; `src` supplies the *adjacent* bytes, which matter
+/// because ASCII shorthands (`--`, `---`, `...`) parse as sibling `Shorthand` nodes, not
+/// part of the leaf — so a glyph at a leaf edge can render as one run with an adjacent
+/// shorthand's hyphens/dots. Both conversions round-trip only when no such merge occurs.
+///
+/// Ellipsis `…`→`...` reorders if a `.` precedes it (`.…`→`....` front-chunks to `….`),
+/// so we skip it then; a following `.` is safe (the ellipsis stays at the front). Dashes
+/// render from hyphen runs chunked greedily 3/2/1 (em `—` while ≥3 remain, then en `–`
+/// for 2 or hyphen for 1); a glyph run reduces to its hyphen-weight in hyphens iff
+/// re-chunking reproduces the exact glyph sequence *and* neither source-adjacent byte is
+/// `-` (else the merged run re-chunks differently, e.g. `–--` = en+en → `----` = em+`-`).
+/// Irreducible glyphs are left as-is (a tier-3b residual under `--ascii`).
+fn dashes_and_ellipsis(src: &str, leaf: Range<usize>, edits: &mut Vec<Edit>) {
+    let bytes = src.as_bytes();
+    let before = |pos: usize| pos.checked_sub(1).map(|p| bytes[p]);
+    let weight = |c: char| match c {
+        '-' => Some(1),
+        '–' => Some(2),
+        '—' => Some(3),
+        _ => None,
+    };
+    let chars: Vec<(usize, char)> = src[leaf.clone()].char_indices().collect();
+    let base = leaf.start;
+    let mut i = 0;
+    while i < chars.len() {
+        let (off, c) = chars[i];
+        if c == '…' {
+            i += 1;
+            if before(base + off) != Some(b'.') {
+                edits.push(Edit {
+                    range: base + off..base + off + c.len_utf8(),
+                    replacement: "...".into(),
+                });
+            }
+        } else if let Some(w0) = weight(c) {
+            let start = i;
+            let mut total = w0;
+            i += 1;
+            while let Some(&(_, c)) = chars.get(i) {
+                match weight(c) {
+                    Some(w) => {
+                        total += w;
+                        i += 1;
+                    }
+                    None => break,
+                }
+            }
+            let run: Vec<char> = chars[start..i].iter().map(|&(_, c)| c).collect();
+            let (last_off, last_c) = chars[i - 1];
+            let lo = base + chars[start].0;
+            let hi = base + last_off + last_c.len_utf8();
+            let touches_hyphen = before(lo) == Some(b'-') || bytes.get(hi) == Some(&b'-');
+            if run.iter().any(|&c| c != '-') && !touches_hyphen && chunk(total) == run {
+                edits.push(Edit {
+                    range: lo..hi,
+                    replacement: "-".repeat(total),
+                });
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Typst's greedy hyphen-run chunking of `n` hyphens into dash glyphs.
+fn chunk(mut n: usize) -> Vec<char> {
+    let mut out = Vec::new();
+    while n >= 3 {
+        out.push('—');
+        n -= 3;
+    }
+    match n {
+        2 => out.push('–'),
+        1 => out.push('-'),
+        _ => {}
+    }
+    out
 }
 
 /// Collect every maximal run of non-ASCII the sweep left unconverted as a tier-3 site
@@ -74,13 +206,19 @@ fn residuals(src: &str, edits: &[Edit], equations: &[Range<usize>]) -> Vec<Tier3
     let mut flush = |run: &mut Option<(usize, String)>| {
         if let Some((start, text)) = run.take() {
             let in_math = equations.iter().any(|r| r.contains(&start));
-            let named = text.chars().all(|c| map().reverse.contains_key(&c.to_string()));
+            let named = text
+                .chars()
+                .all(|c| map().reverse.contains_key(&c.to_string()));
             let kind = if in_math && named {
                 Tier3Kind::NotImplemented
             } else {
                 Tier3Kind::Irreducible
             };
-            sites.push(Tier3 { range: start..start + text.len(), text, kind });
+            sites.push(Tier3 {
+                range: start..start + text.len(),
+                text,
+                kind,
+            });
         }
     };
     for (i, c) in src.char_indices() {

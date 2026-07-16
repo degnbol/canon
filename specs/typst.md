@@ -10,9 +10,11 @@ realization layer** for the quote safety predicate (no CST — tree-sitter or
 > **`typst-syntax` node kinds.** Math scope is verified against typst-syntax 0.15.0:
 > the scope node is `Equation`; forward targets are `MathIdent` (bare names) and
 > `MathFieldAccess` (dotted chains — `full_text()` is the lookup key); reverse literal
-> glyphs are `MathText` leaves. The text-scope (punctuation) kinds below were verified
-> on neovim's tree-sitter parser and still need re-verifying against `typst-syntax`
-> when that module is built.
+> glyphs are `MathText` leaves. Text scope (punctuation) is also verified against
+> typst-syntax 0.15.0: prose is `Text`; code strings are `Str`, comments are
+> `Line`/`BlockComment`, math bodies are `Math`/`MathText` — none `Text`, so those are
+> protected for free. The one snag: **raw bodies (`` `…` ``/```` ```…``` ````) also parse
+> as `Text`** under a `Raw` parent, so the walk skips any `Raw` subtree.
 
 ## Symbols (math scope)
 
@@ -25,6 +27,17 @@ glyph→name (subject to the reverse policy and confusability deny-list — see
   key is the node's full dotted source text.
 - The map (and the confusability/reverse opinions) come from the generator; the
   module is just "walk math scope, look up node text, splice."
+
+**Reverse safety predicate (padding).** A reverse name is a `MathIdent`; spliced at the
+glyph's exact range it fuses with any neighbour that continues an identifier —
+`$5–10$`→`$5dash10$` (`unknown variable`), `$≤≥$`→`$lt.eqgt.eq$`, or `$–.x$`→`$dash.x$`
+(a field-access modifier lookup). The module pads the name with a space against a
+neighbouring source char that satisfies `is_ascii_alphanumeric() || '.' || !is_ascii()`
+(the last covers a convertible-glyph neighbour that itself becomes letters, e.g. `α–β`).
+Math ignores the space in layout, so the render is unchanged. `$`, `_`, `^`, delimiters,
+and whitespace fail the predicate and get no space — critically `$`, since a space just
+inside `$…$` flips inline to block math (a layout change the PDF-text oracle cannot see,
+so a unit assertion guards it).
 
 ## Punctuation (text scope)
 
@@ -44,12 +57,10 @@ Targets (verified against typst 0.15.0):
 
 ### Scope (structural)
 
-- **`text` nodes are exactly content prose**, including nested content blocks
-  (`#box[…]`, `#figure(caption: […])`). Raw is `blob`, code strings are `string`,
-  comments are `comment`, math bodies are `formula` — none are `text`. So "rewrite
-  inside `text` nodes" is the whole scope: math is protected for free, no exclusion
-  bookkeeping.
-- Glyphs live **embedded mid-`text`** (a whole prose line is one `text` node) — this
+- **`Text` nodes are content prose**, including nested content blocks (`#box[…]`,
+  headings, `#figure(caption: […])`). Math/code/comments are other kinds (above), so
+  they are protected for free; only `Raw` needs an explicit subtree skip.
+- Glyphs live **embedded mid-`Text`** (a whole prose line is one `Text` node) — this
   is the sub-token rewrite ast-grep structurally could not do (verified), and the
   reason the engine is Rust.
 
@@ -63,13 +74,21 @@ re-renders identically. Reimplement typst's rules or depend on the `typst` lib.
   - word-initial apostrophe `’tis`/`’90s` (ASCII `'` renders U+2018 opening).
   - a leading closing double-quote `”…`.
   - digit-flanked single quote `2'3` (renders prime U+2032).
-- **Dashes chunk greedily 3/2/1.** Rewrite a dash glyph only when neither neighbour
-  is `-` or a dash glyph; irreducible runs (`–—` en-then-em — every hyphen run
-  renders em-first, no ASCII preimage) are left as-is under `--pretty` and are a
-  **tier-3b** error under `--ascii` (see [cli.md](cli.md)).
+- **Dashes chunk greedily 3/2/1** (em `—` while ≥3 hyphens remain, then en `–` for 2,
+  hyphen for 1). Take each maximal run of `-`/`–`/`—`, sum its hyphen-weight (1/2/3), and
+  re-chunk: the run reduces to that many hyphens iff the chunking reproduces its exact
+  glyph sequence. So pure-em `——`→`------` and em-then-en `—–`→`-----` reduce, but
+  en-then-em `–—` and a hyphen/en before a longer dash (`-–`, `–-`) have no ASCII
+  preimage (a run always chunks em-first) — left as-is under `--pretty`, a **tier-3b**
+  error under `--ascii` (see [cli.md](cli.md)). ASCII shorthands (`--`, `---`, `...`)
+  parse as sibling `Shorthand` nodes, so a glyph at a leaf edge can merge with an
+  adjacent shorthand's hyphens/dots on re-render (`–--` = en+en renders as one run);
+  reduce a glyph run only when neither source-adjacent byte is `-`.
 - **Math never substitutes dashes** (`$5--10$` → `5−−10`) — protected structurally by
   the text-scope restriction anyway.
-- Ellipsis has no adjacency hazard (`….`→`....` round-trips) — unconditionally safe.
+- Ellipsis `…`→`...` is safe except when a `.` immediately precedes it: `.…`→`....`
+  front-chunks to `….` (ellipsis then period, reordered), so skip it then. A *following*
+  dot is safe (`….`→`....` keeps the ellipsis at the front).
 
 ## Testing (oracle: PDF text extraction — **not** HTML export, which typst declares unstable)
 
@@ -80,3 +99,6 @@ re-renders identically. Reimplement typst's rules or depend on the `typst` lib.
 - Output-preservation assertion: compile before vs after, compare **rendered text**.
 - Symbol cases: `$dot$`→`$⋅$`, `$arrow$`→`$→$`, `$tack.b.double$`→`$⫪$`; negative
   `$king$` unchanged; round-trip and deny-list asymmetry.
+- Reverse padding: fusion fixtures (`$5–10$`, `$α–β$`, `$≤≥$`, `$–.x$`, `$10–$`) compile
+  and render identically under `--ascii`; boundary/block invariant (`$–$`→`$dash$`, no
+  space) is a **unit** assertion — the oracle is blind to an inline↔block flip.
