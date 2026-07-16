@@ -106,11 +106,16 @@ driven as `typst-layout/src/inline/collect.rs` drives it:
 
 - one quoter **per paragraph** (reset at `Parbreak`); state carries across lines and
   nested inline content, never resets mid-paragraph.
-- `before` = last non-default-ignorable char of the **rendered** buffer so far (already
-  substituted glyphs, `\u{FFFC}` for objects/equations/boxes, spacing→space);
-  paragraph-start → space.
+- `before` = last non-default-ignorable char of the **rendered** buffer so far, taken from
+  what each node *renders to*, not its source spelling: substituted glyphs, `\u{FFFC}` for
+  equations/objects, spacing→space, escapes/shorthands→their rendered char, inline raw→its
+  body's last char (it is text, not an object); paragraph-start → space.
 - **only ASCII `'`/`"` advance the quoter**; a literal glyph is plain text (never touches
   the stack, but is a later quote's `before`).
+- **A `FuncCall` poisons its paragraph.** `#emph[…]` (inline, shares the quoter+stack) and
+  `#footnote[…]` (an object, own paragraph) are indistinguishable locally, so canon
+  straightens nothing in a paragraph containing a call — the conservative in-fence price.
+  See [quote-context-bug.md](quote-context-bug.md).
 
 A glyph is **safe** iff, simulating the *converted* paragraph (existing ASCII quotes and
 straightened glyphs advance the quoter, kept-literal glyphs don't), the inserted ASCII
@@ -124,8 +129,12 @@ is reliable; every #7615 trigger comes out unsafe.
   **`#sym.quote.{l,r}.{single,double}`** (`--ascii`; exact, so quotes never hit tier-3;
   `\u{XXXX}` is last resort). Attach to a following letter via `#(sym.quote.r.single)` or
   a `;` terminator — a bare `#sym… x` inserts a space.
-- `--fix` (opt-in, render-**changing**; see [cli.md](cli.md)): safe → `"`/`'`; unsafe /
-  wrong-direction → the explicit correct glyph, so the render is correct *and* stable
+- `--fix` (opt-in, render-**changing**; *planned, not yet built*; see [cli.md](cli.md)): the *same* simulation and
+  safe-straighten step as above, merely permitted to change the render on the unsafe residue —
+  **not** a simpler blind straighten. Safe → `"`/`'`. Unsafe / wrong-direction → the explicit
+  *correct* glyph: a word wrapped in two *opening* quotes `“word“` has its trailing glyph
+  corrected to a closing `”`, and a leading apostrophe emits `’` directly (blind-straightening
+  it to `'` would render `’tis`→`‘tis` and corrupt the stack). Render is corrected *and* stable
   against typst#7615. Never a default.
 
 ## Testing (oracle: PDF text extraction — **not** HTML export, which typst declares unstable)

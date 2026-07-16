@@ -15,11 +15,18 @@ Consolidates and **supersedes** four earlier plans (now deleted):
 
 **Built:** the generator (`rules.py` → `symbols-typst.json`), the shared crate (CLI
 modes/output, edit-splice, extension dispatch, `--ascii` atomic-fail), the typst
-**symbol** sweep (math scope, both directions), and typst **punctuation** for dashes and
-ellipsis (text scope, both modes), all with tests. **Pending:** typst punctuation
-*quotes* (design settled — per-paragraph `SmartQuoter` simulation + `--fix`; see
-[specs/typst.md](specs/typst.md)), latex, julia (incl. its tier-2/3 logic), latex/julia
-map generation, and the migration (ast-grep removal, nvim repoint, install/completion).
+**symbol** sweep (math scope, both directions), typst **punctuation** for dashes and
+ellipsis (text scope, both modes), and typst **quotes** for `--pretty`/`--ascii` (verbatim
+`SmartQuoter` port in `src/smartquote.rs`, per-paragraph simulation, straighten-where-safe
+with a fixpoint decision, `#(sym.quote.*)` respell under `--ascii`), all with tests
+including a PDF oracle — but with **known behaviour-preservation regressions** in how the
+quote walk models rendered context (`before`/quoter-stack) from source spelling rather than
+the render (objects/footnotes, inline-raw, escape/shorthand), fix pending:
+[specs/quote-context-bug.md](specs/quote-context-bug.md). **Pending:** those bug fixes;
+*implementing* the render-changing `--fix` quote pass
+(semantics settled — same simulation as the safe passes, relaxed to change the render on the
+unsafe residue; see [specs/typst.md](specs/typst.md) §Quotes and Decision log #11), latex, julia (incl. its tier-2/3 logic), latex/julia map generation,
+and the migration (ast-grep removal, nvim repoint, install/completion).
 
 **Versions — track current.** Built against typst-syntax **0.15.0** (current release;
 typst CLI 0.15.0 is the test oracle). Not pinned — bump to each new typst release. The

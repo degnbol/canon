@@ -16,10 +16,13 @@ punctuation is ASCII in both. No `--reverse`.
 Every mode above is **behaviour-preserving** — canon changes source spelling, never the
 rendered output, which is what licenses running it automatically (on-save, pre-commit).
 `--fix` relaxes that for conversions with no behaviour-preserving form — currently
-**quotes**, where typst's smartquote is unreliable (typst#7615). It normalizes quotes
-toward their intended smart form (straighten where safe, correct glyph where not),
-*changing* the render to fix mis-directed quotes. Off by default; the only part of canon
-that isn't behaviour-preserving. Composes with mode and output. See [typst.md](typst.md).
+**quotes**, where typst's smartquote is unreliable (typst#7615). It runs the *same*
+`SmartQuoter` simulation and safe-straighten step as `--pretty`/`--ascii` (straighten where
+safe), merely permitted to emit a render-*changing* correct glyph on the unsafe residue
+(e.g. fixing a mis-directed `“word“`) — not a simpler blind straighten. Off by default; the
+only part of canon that isn't behaviour-preserving. Composes with mode and output. See
+[typst.md](typst.md). **Planned, not yet built** — `main.rs` wires
+`--pretty`/`--ascii`/`-w`/`--stdin-filepath` only; see [PLAN.md](../PLAN.md) Status.
 
 ## Output axis
 
