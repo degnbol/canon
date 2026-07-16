@@ -14,7 +14,9 @@ so no CST (tree-sitter or `typst-syntax`) exposes it.
 > typst-syntax 0.15.0: prose is `Text`; code strings are `Str`, comments are
 > `Line`/`BlockComment`, math bodies are `Math`/`MathText` — none `Text`, so those are
 > protected for free. The one snag: **raw bodies (`` `…` ``/```` ```…``` ````) also parse
-> as `Text`** under a `Raw` parent, so the walk skips any `Raw` subtree.
+> as `Text`** under a `Raw` parent, so the walk skips any `Raw` subtree. Quotes: ASCII
+> `'`/`"` parse as sibling `SmartQuote` nodes, literal curly glyphs live in `Text`, and
+> paragraphs split on `Parbreak` (the quote simulation's reset boundary).
 
 ## Symbols (math scope)
 
@@ -45,14 +47,15 @@ so a unit assertion guards it).
 
 Rewrite typographic punctuation to its ASCII source. **Output-preserving only where
 typst's contextual resolution of the ASCII spelling reproduces the original glyph** —
-a blind char-map regresses rendering. Applies in both modes (punctuation is ASCII in
-`--pretty` and `--ascii`).
+a blind char-map regresses rendering. Dashes and ellipsis are ASCII in both modes;
+**quotes are the exception** (§Quotes) — their ASCII form is context-resolved, so there
+is no free ASCII spelling.
 
 Targets (verified against typst 0.15.0):
 
 | Glyph | ASCII | notes |
 |-------|-------|-------|
-| `“ ” ‘ ’` | `" '` | quotes — context-dependent (Quoter) |
+| `“ ” ‘ ’` | `" '` / glyph / `#sym.quote.*` | quotes — context-resolved; see §Quotes |
 | `–` | `--` | en dash — dash chunking |
 | `—` | `---` | em dash |
 | `…` | `...` | ellipsis — safe except right after a `.` |
@@ -66,19 +69,12 @@ Targets (verified against typst 0.15.0):
   is the sub-token rewrite ast-grep structurally could not do (verified), and the
   reason the engine is Rust.
 
-### Safety predicate (required — context-dependent)
+### Dash & ellipsis predicate (local — immediate neighbours)
 
-Rewrite a glyph only when its ASCII spelling, given immediate neighbours,
-re-renders identically — via a verbatim port of typst's `SmartQuoter`, not a dependency
-(it's buried in `typst-library`'s full render stack, and the lib couldn't supply the
-paragraph reading-order the predicate needs anyway; the port stays version-locked and
-oracle-guarded).
+Rewrite a dash/ellipsis glyph only where its ASCII spelling, given adjacent bytes,
+re-renders identically — a stateless per-`Text`-leaf check. (Quotes are *not* local; see
+§Quotes.)
 
-- **Quotes** resolve at realization (Quoter), not from the glyph — to
-  opening/closing/apostrophe/**prime**. Do **not** straighten:
-  - word-initial apostrophe `’tis`/`’90s` (ASCII `'` renders U+2018 opening).
-  - a leading closing double-quote `”…`.
-  - digit-flanked single quote `2'3` (renders prime U+2032).
 - **Dashes chunk greedily 3/2/1** (em `—` while ≥3 hyphens remain, then en `–` for 2,
   hyphen for 1). Take each maximal run of `-`/`–`/`—`, sum its hyphen-weight (1/2/3), and
   re-chunk: the run reduces to that many hyphens iff the chunking reproduces its exact
@@ -95,12 +91,52 @@ oracle-guarded).
   front-chunks to `….` (ellipsis then period, reordered), so skip it then. A *following*
   dot is safe (`….`→`....` keeps the ellipsis at the front).
 
+## Quotes
+
+Unlike dashes/ellipsis, a quote's ASCII form (`"`/`'`) is **context-resolved** by typst's
+smartquote — no free 1:1 shorthand — and that resolver is unreliable (typst#7615: a
+misclassified quote corrupts the per-paragraph nesting stack and mis-renders a *later*
+quote; triggers: a dumb `'`, `(x)'s`, combining diacritics, leading `'tis`). So safety is
+decided by simulating typst's own resolver, and a glyph is straightened only where it is
+provably safe.
+
+**Simulation.** A **verbatim port of `SmartQuoter`** (`typst-library/.../smartquote.rs`,
+version-locked to 0.15.0 — bugs included, since we must predict typst's *actual* render),
+driven as `typst-layout/src/inline/collect.rs` drives it:
+
+- one quoter **per paragraph** (reset at `Parbreak`); state carries across lines and
+  nested inline content, never resets mid-paragraph.
+- `before` = last non-default-ignorable char of the **rendered** buffer so far (already
+  substituted glyphs, `\u{FFFC}` for objects/equations/boxes, spacing→space);
+  paragraph-start → space.
+- **only ASCII `'`/`"` advance the quoter**; a literal glyph is plain text (never touches
+  the stack, but is a later quote's `before`).
+
+A glyph is **safe** iff, simulating the *converted* paragraph (existing ASCII quotes and
+straightened glyphs advance the quoter, kept-literal glyphs don't), the inserted ASCII
+re-renders that exact glyph with no downstream corruption. Safe = exactly where smartquote
+is reliable; every #7615 trigger comes out unsafe.
+
+**Per mode.**
+
+- `--pretty` / `--ascii` (behaviour-preserving): safe → clean `"`/`'`. Unsafe → **kept
+  literal** (`--pretty`; deterministic, the typst#7615 workaround) or
+  **`#sym.quote.{l,r}.{single,double}`** (`--ascii`; exact, so quotes never hit tier-3;
+  `\u{XXXX}` is last resort). Attach to a following letter via `#(sym.quote.r.single)` or
+  a `;` terminator — a bare `#sym… x` inserts a space.
+- `--fix` (opt-in, render-**changing**; see [cli.md](cli.md)): safe → `"`/`'`; unsafe /
+  wrong-direction → the explicit correct glyph, so the render is correct *and* stable
+  against typst#7615. Never a default.
+
 ## Testing (oracle: PDF text extraction — **not** HTML export, which typst declares unstable)
 
 - Happy path: prose, nested content (caption), and *unchanged*: code string, raw
   span/block, comment, `$5--10$` math dash-preservation.
-- **Breaking cases must be fixtures**, not just happy path: `’tis`, `’90s`, leading
-  `”start`, `2'3` (prime), `-–`, `–—`, plus handled edges `….`, `——`.
+- **Breaking cases must be fixtures**: dashes `-–`, `–—`, plus handled edges `….`, `——`.
+- Quotes: safe pairs straighten (`“x”`→`"x"`); #7615 triggers stay literal under
+  `--pretty` (`’tis`, `(TNT)'s`, `José's` with `e`+U+0301, jwodder `"'Tis … visitor,"`);
+  `--ascii` respells them `#sym.quote.*` and round-trips; `--fix` straightens + corrects
+  (render *changes* — oracle asserts the corrected render, not equality).
 - Output-preservation assertion: compile before vs after, compare **rendered text**.
 - Symbol cases: `$dot$`→`$⋅$`, `$arrow$`→`$→$`, `$tack.b.double$`→`$⫪$`; negative
   `$king$` unchanged; round-trip and deny-list asymmetry.

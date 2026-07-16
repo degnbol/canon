@@ -11,6 +11,16 @@ combinations are meaningful.
 Modes differ *only* on the semantic-glyph axis (symbols/operators glyph-vs-name);
 punctuation is ASCII in both. No `--reverse`.
 
+## `--fix` (opt-in, render-changing)
+
+Every mode above is **behaviour-preserving** — canon changes source spelling, never the
+rendered output, which is what licenses running it automatically (on-save, pre-commit).
+`--fix` relaxes that for conversions with no behaviour-preserving form — currently
+**quotes**, where typst's smartquote is unreliable (typst#7615). It normalizes quotes
+toward their intended smart form (straighten where safe, correct glyph where not),
+*changing* the render to fix mis-directed quotes. Off by default; the only part of canon
+that isn't behaviour-preserving. Composes with mode and output. See [typst.md](typst.md).
+
 ## Output axis
 
 | Output | Invocation | Consumer |
@@ -62,7 +72,11 @@ canon --ascii FILE                # --ascii, preview
 canon -w FILE                     # --pretty, in place
 canon --ascii -w FILE             # --ascii, in place (atomic)
 canon --stdin-filepath FILE < b   # stdin→stdout (conform); mode flags apply
+canon --fix -w FILE               # + render-changing quote normalization
 ```
+
+Under `--ascii`, quotes never reach tier-3: an unsafe glyph has an exact ASCII respelling
+(`#sym.quote.*`), so it is a tier-2 rewrite, not an error (see [typst.md](typst.md)).
 
 Language dispatch is by extension (from `FILE` or `--stdin-filepath`); an unknown
 extension is a clean error.

@@ -17,16 +17,18 @@ Consolidates and **supersedes** four earlier plans (now deleted):
 modes/output, edit-splice, extension dispatch, `--ascii` atomic-fail), the typst
 **symbol** sweep (math scope, both directions), and typst **punctuation** for dashes and
 ellipsis (text scope, both modes), all with tests. **Pending:** typst punctuation
-*quotes* (need paragraph-realization state — see below), latex, julia (incl. its
-tier-2/3 logic), latex/julia map generation, and the migration (ast-grep removal, nvim
-repoint, install/completion).
+*quotes* (design settled — per-paragraph `SmartQuoter` simulation + `--fix`; see
+[specs/typst.md](specs/typst.md)), latex, julia (incl. its tier-2/3 logic), latex/julia
+map generation, and the migration (ast-grep removal, nvim repoint, install/completion).
 
 **Versions — track current.** Built against typst-syntax **0.15.0** (current release;
 typst CLI 0.15.0 is the test oracle). Not pinned — bump to each new typst release. The
 one lockstep constraint: the quote predicate is a verbatim port of typst's `SmartQuoter`
 (`typst-library/src/text/smartquote.rs`) — a self-contained zero-lookahead state
 machine, *not* the layout/PDF stack — so re-check that ~50-line function against upstream
-when bumping (the oracle tests catch a drift).
+when bumping (the oracle tests catch a drift). The resolver is a known-buggy, changing
+target (typst#7615); the port reproduces it verbatim so canon predicts typst's *actual*
+render.
 
 **Sibling, not part of `canon`:** the Julia `inline↔function` toggle lives in the
 nvim config (`PLAN-julia-fndef-toggle.md`) — it is a cursor point-op with no
@@ -45,7 +47,8 @@ Every conversion `canon` performs satisfies **all three**:
 This fence is the whole identity. It is what licenses the tool to run
 **automatically and safely** — on save, pre-commit, or to deterministically correct
 agentic writes. Admitting one conversion that violates it forfeits that property for
-the entire tool.
+the entire tool. `--fix` is the single, explicit opt-in that steps outside the fence
+(render-changing quote normalization); gating it keeps default `canon` inside.
 
 The fence also *adjudicates* membership without new judgement (see Decision log):
 e.g. julia operators are in (token-equivalent, no scope), julia variable
@@ -100,6 +103,10 @@ inverses.
   the path is used for language detection only.
 - `-w` / `--write` — in place (pre-commit, agentic-write correction).
 
+**`--fix`** (opt-in) — permits render-*changing* normalization for conversions with no
+behaviour-preserving form (currently quotes; typst#7615). Off by default. See
+[specs/cli.md](specs/cli.md).
+
 ## Decision log (resolved — do not re-litigate)
 
 1. **One binary, not per-language binaries.** The shared surface (mode-parsing,
@@ -140,6 +147,14 @@ inverses.
    `tack.bb` (1 dot) over `tack.b.double` (2); where it wouldn't, add that name to
    `DEMOTE` individually. No dedicated deprecation code. See
    [specs/generator.md](specs/generator.md).
+10. **Quotes are the exception to #3's ASCII-punctuation rule.** A quote's ASCII form is
+    context-resolved by typst's (unreliable — typst#7615) smartquote, so its
+    behaviour-preserving spelling is the glyph (`--pretty`) or `#sym.quote.*` (`--ascii`),
+    not `"`/`'`. Clean `"`/`'` only where a ported `SmartQuoter` sim proves it re-renders
+    identically. See [specs/typst.md](specs/typst.md).
+11. **`--fix` for render-changing quote normalization.** Fixing a mis-directed quote
+    *changes* the render, so it lives behind an explicit opt-in flag, never the default —
+    keeping plain `canon` safe to run automatically. See [specs/cli.md](specs/cli.md).
 
 ## Spec index
 
