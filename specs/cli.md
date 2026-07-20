@@ -22,7 +22,8 @@ safe), merely permitted to emit a render-*changing* correct glyph on the unsafe 
 (e.g. fixing a mis-directed `“word“`) — not a simpler blind straighten. Off by default; the
 only part of canon that isn't behaviour-preserving. Composes with mode and output. See
 [typst.md](typst.md). **Planned, not yet built** — `main.rs` wires
-`--pretty`/`--ascii`/`-w`/`--stdin-filepath` only; see [PLAN.md](../PLAN.md) Status.
+`--ascii`/`-w`/`--stdin-filepath` (`--pretty` is the default, unflagged); see
+[PLAN.md](../PLAN.md) Status.
 
 ## Output axis
 
@@ -78,11 +79,12 @@ canon --stdin-filepath FILE < b   # stdin→stdout (conform); mode flags apply
 canon --fix -w FILE               # + render-changing quote normalization
 ```
 
-Under `--ascii`, a *reached* quote glyph never reaches tier-3: an unsafe glyph has an exact
-ASCII respelling (`#sym.quote.*`), so it is a tier-2 rewrite, not an error. The one gap: a
-glyph **inside a `#`-call's content** is not reached (the quote pass poisons and does not
-descend into calls — see [typst.md](typst.md)), so it currently stays non-ASCII and
-atomic-fails. A context-free descend-to-respell pass would close this; planned, not built.
+Under `--ascii`, a quote glyph reaches tier-3 only as string *data*: any other glyph has an
+exact ASCII respelling (`#sym.quote.*`), applied as a tier-2 rewrite. This holds even for
+glyphs the safety simulation never reaches — inside a `#`-call's content or an equation — a
+separate context-free pass respells them (see [typst.md](typst.md)). Only a glyph inside a
+code string (`Str`) is data, not content, so it has no such respelling and correctly
+atomic-fails.
 
 Language dispatch is by extension (from `FILE` or `--stdin-filepath`); an unknown
 extension is a clean error.

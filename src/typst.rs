@@ -5,10 +5,11 @@ use crate::{Conversion, Mode, Tier3, Tier3Kind};
 use std::ops::Range;
 use typst_syntax::{ast, parse, LinkedNode, SyntaxKind};
 
-/// Canonicalize typst source. Three disjoint conversions over one parse: the symbol
-/// sweep (math scope, name↔glyph, mode-dependent), punctuation (text scope, dash/ellipsis
-/// glyph→ASCII, both modes), and quotes (text scope, glyph→ASCII where a `SmartQuoter`
-/// simulation proves it re-renders identically). They never touch the same bytes.
+/// Canonicalize typst source. Disjoint conversions over one parse — they never touch the
+/// same bytes: the symbol sweep (math scope, name↔glyph, mode-dependent), punctuation (text
+/// scope, dash/ellipsis glyph→ASCII, both modes), and quotes (text scope, glyph→`"`/`'`
+/// where a `SmartQuoter` simulation proves it re-renders identically). Under `--ascii` a
+/// final pass respells every quote glyph the simulation left non-ASCII.
 pub fn convert(src: &str, mode: Mode) -> Conversion {
     let root = parse(src);
     let node = LinkedNode::new(&root);
@@ -16,11 +17,15 @@ pub fn convert(src: &str, mode: Mode) -> Conversion {
     let mut equations = Vec::new();
     symbols(&node, src, false, mode, &mut edits, &mut equations);
     punct(&node, src, &mut edits);
-    quotes(&node, src, mode, &mut edits);
-    // --ascii is total-or-error: any non-ASCII the sweep didn't convert is a tier-3
-    // site. --pretty carries no such obligation.
+    quotes(&node, src, &mut edits);
+    // --ascii is total-or-error: respell every quote glyph the simulation didn't straighten,
+    // then flag whatever non-ASCII remains as tier-3. --pretty carries no such obligation
+    // and keeps unsafe/unreached glyphs literal.
     let tier3 = match mode {
-        Mode::Ascii => residuals(src, &edits, &equations),
+        Mode::Ascii => {
+            respell_remaining_quotes(&node, src, &mut edits);
+            residuals(src, &edits, &equations)
+        }
         Mode::Pretty => Vec::new(),
     };
     Conversion {
@@ -232,13 +237,13 @@ struct QToken {
 
 /// Straighten literal smart-quote glyphs to ASCII `'`/`"` where a per-paragraph
 /// `SmartQuoter` simulation proves the ASCII re-renders the exact same glyph with no
-/// downstream corruption (typst#7615). Unsafe glyphs are kept literal under `--pretty`
-/// (the deterministic workaround) and respelled `#(sym.quote.*)` under `--ascii` (exact,
-/// so quotes never reach tier-3). Existing ASCII quotes are never rewritten.
-fn quotes(node: &LinkedNode, src: &str, mode: Mode, edits: &mut Vec<Edit>) {
+/// downstream corruption (typst#7615). Every other glyph is kept literal — the
+/// deterministic #7615 workaround under `--pretty`; under `--ascii` these are made ASCII by
+/// `respell_remaining_quotes`, not here. Mode-agnostic: this is pure simulation, so it needs
+/// no mode. Existing ASCII quotes are never rewritten.
+fn quotes(node: &LinkedNode, src: &str, edits: &mut Vec<Edit>) {
     let mut walk = QuoteWalk {
         src,
-        mode,
         edits,
         quoter: SmartQuoter::new(),
         before: None,
@@ -255,7 +260,6 @@ fn quotes(node: &LinkedNode, src: &str, mode: Mode, edits: &mut Vec<Edit>) {
 /// boundary — exactly as typst's `collect` constructs one `SmartQuoter` per paragraph.
 struct QuoteWalk<'a> {
     src: &'a str,
-    mode: Mode,
     edits: &'a mut Vec<Edit>,
     quoter: SmartQuoter,
     before: Option<char>,
@@ -432,25 +436,22 @@ impl QuoteWalk<'_> {
             return;
         }
         // A poisoned paragraph (contains a `#`-call) straightens nothing — the render is
-        // trivially preserved. Under `--ascii` its glyphs still respell (`#(sym.quote.*)`).
+        // trivially preserved.
         let safe = if self.poisoned {
             vec![false; self.para.len()]
         } else {
             decide(&self.para)
         };
         for (t, &safe) in self.para.iter().zip(&safe) {
-            let Some(g) = t.glyph else { continue }; // existing ASCII quotes untouched
-            let replacement = if safe {
-                if t.double { "\"" } else { "'" }.to_string()
-            } else {
-                match self.mode {
-                    Mode::Pretty => continue, // unsafe → keep the literal glyph
-                    Mode::Ascii => respell(g),
-                }
-            };
+            // Straighten only where the simulation proved it safe. An existing ASCII quote
+            // (no glyph) and an unsafe glyph are both left as-is here; under `--ascii` the
+            // unsafe glyph is respelled by `respell_remaining_quotes`.
+            if t.glyph.is_none() || !safe {
+                continue;
+            }
             self.edits.push(Edit {
                 range: t.range.clone(),
-                replacement,
+                replacement: if t.double { "\"" } else { "'" }.to_string(),
             });
         }
         self.para.clear();
@@ -494,6 +495,37 @@ fn decide(para: &[QToken]) -> Vec<bool> {
                 .expect("mis-rendered ASCII token implies an earlier straightened glyph")
         };
         set[culprit] = false;
+    }
+}
+
+/// Respell every quote glyph the `quotes` pass didn't straighten to `"`/`'` (`--ascii`
+/// only) — this is where *all* `--ascii` respelling happens. Two kinds of glyph reach here:
+/// reached-but-unsafe ones (`flush` kept them literal), and ones the simulation never
+/// reached at all — inside a poisoned `#`-call (`#box[‘q’]`) or an opaque `Equation`, both
+/// skipped wholesale by the walk. `#(sym.quote.*)` is exact and context-free (the same
+/// glyph renders regardless of surrounding state), so no simulation is needed. Scope is
+/// `Text` (prose/content), skipping `Raw`: a glyph in a code string (`Str`) is data, not
+/// content, and has no such form, so it stays tier-3. A straightened glyph is covered by an
+/// edit and skipped. Correctness rests on straighten candidates originating only from `Text`
+/// leaves (they do — see `text`), so every un-straightened glyph is a `Text` char scanned here.
+fn respell_remaining_quotes(node: &LinkedNode, src: &str, edits: &mut Vec<Edit>) {
+    if node.kind() == SyntaxKind::Raw {
+        return;
+    }
+    if node.kind() == SyntaxKind::Text {
+        let range = node.range();
+        for (off, c) in src[range.clone()].char_indices() {
+            let pos = range.start + off;
+            if glyph_kind(c).is_some() && !edits.iter().any(|e| e.range.contains(&pos)) {
+                edits.push(Edit {
+                    range: pos..pos + c.len_utf8(),
+                    replacement: respell(c),
+                });
+            }
+        }
+    }
+    for child in node.children() {
+        respell_remaining_quotes(&child, src, edits);
     }
 }
 

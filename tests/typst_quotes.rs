@@ -60,6 +60,52 @@ fn respell_covers_all_four_glyphs() {
 }
 
 #[test]
+fn ascii_respells_glyphs_inside_poisoned_calls() {
+    // The simulation poisons a call's paragraph and never descends, so glyphs *inside* the
+    // call are unreached by the straighten/respell decision. Under --ascii a context-free
+    // respell pass still makes them ASCII (exact `#(sym.quote.*)`), so they never
+    // atomic-fail as tier-3.
+    let conv = convert("text #box[‘q’] end", Mode::Ascii);
+    assert_eq!(
+        conv.output,
+        "text #box[#(sym.quote.l.single)q#(sym.quote.r.single)] end"
+    );
+    assert!(conv.tier3.is_empty(), "in-call glyphs must respell, not tier-3");
+    // a leading apostrophe inside a footnote respells too (kept literal under --pretty)
+    assert_eq!(
+        ascii("word#footnote[’tis]"),
+        "word#footnote[#(sym.quote.r.single)tis]"
+    );
+    // --pretty keeps in-call glyphs literal (no total-ASCII obligation)
+    assert_eq!(pretty("text #box[‘q’] end"), "text #box[‘q’] end");
+    // a glyph in a *code string* is data, not content — the Text-scoped pass skips it, so
+    // it correctly stays tier-3 (no context-free respelling of string contents).
+    let string_data = convert(r#"#box("’x")"#, Mode::Ascii);
+    assert!(
+        !string_data.tier3.is_empty(),
+        "string-data glyph has no respelling"
+    );
+}
+
+#[test]
+fn ascii_respells_glyphs_inside_equations() {
+    // The quote walk treats an equation as an opaque object and never descends, so a glyph
+    // in a math content block is unreached — the residual pass respells it under --ascii.
+    let conv = convert("$ #text[“x”] $", Mode::Ascii);
+    assert_eq!(
+        conv.output,
+        "$ #text[#(sym.quote.l.double)x#(sym.quote.r.double)] $"
+    );
+    assert!(conv.tier3.is_empty(), "in-equation content glyphs must respell");
+    // a glyph in a math *string* is data (`Str`, not `Text`) → no respelling, stays tier-3.
+    let math_string = convert(r#"$"“x”"$"#, Mode::Ascii);
+    assert!(
+        !math_string.tier3.is_empty(),
+        "math-string glyph is data, not content"
+    );
+}
+
+#[test]
 fn paragraph_state_resets_on_parbreak() {
     // each paragraph simulates independently: para 1's unsafe apostrophe does not leak
     // into para 2, where the pair is safe

@@ -153,15 +153,22 @@ is reliable; every #7615 trigger comes out unsafe.
 
 **Per mode.**
 
-- `--pretty` / `--ascii` (behaviour-preserving): safe → clean `"`/`'`. Unsafe → **kept
-  literal** (`--pretty`; deterministic, the typst#7615 workaround) or
-  **`#sym.quote.{l,r}.{single,double}`** (`--ascii`; exact, so a *reached* glyph never hits
-  tier-3; `\u{XXXX}` is last resort). Attach to a following letter via `#(sym.quote.r.single)`
-  or a `;` terminator — a bare `#sym… x` inserts a space.
-  - *Gap (planned):* glyphs **inside a poisoned `#`-call's content** are not reached, so
-    under `--ascii` they stay non-ASCII → tier-3 → atomic-fail. Respelling them in place is
-    context-free and render-safe (it needs no outer simulation), so a descend-to-respell
-    pass would close this without breaking the poison; not yet built.
+- `--pretty` / `--ascii` (behaviour-preserving): the simulation straightens safe glyphs →
+  `"`/`'`. Every other glyph is **kept literal** — the deterministic typst#7615 workaround —
+  which is the final answer under `--pretty`.
+  - `--ascii` then respells every un-straightened glyph as
+    **`#sym.quote.{l,r}.{single,double}`** in one context-free pass (`Text` scope, after the
+    simulation): exact and render-safe, needing no simulation, so this is where *all*
+    `--ascii` respelling happens — reached-but-unsafe glyphs and glyphs the simulation never
+    reached alike (inside a poisoned `#`-call or an opaque `Equation`, both skipped wholesale
+    by the walk). Attach to a following letter via `#(sym.quote.r.single)` or a `;` terminator
+    — a bare `#sym… x` inserts a space; `\u{XXXX}` is last resort. Only a glyph in a code
+    string (`Str`) is out of reach — it is *data*, not content, so it has no such form and
+    correctly stays tier-3. **Caveat:** `residuals` currently mislabels such a math-string
+    glyph **3a NotImplemented** rather than **3b Irreducible** — it keys the split on
+    `in_math && named`, and quote glyphs carry reverse-map names, so an in-math glyph with no
+    real rewrite reads as "not yet built". Harmless (both atomic-fail) but the message
+    misleads; a proper fix tests reducibility directly, not via the `named` proxy.
 - `--fix` (opt-in, render-**changing**; *planned, not yet built*; see [cli.md](cli.md)): the *same* simulation and
   safe-straighten step as above, merely permitted to change the render on the unsafe residue —
   **not** a simpler blind straighten. Safe → `"`/`'`. Unsafe / wrong-direction → the explicit

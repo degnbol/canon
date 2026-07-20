@@ -8,6 +8,10 @@ action/formatter, not configured as rules.
 
 ## Status
 
+*Agents: keep this a current-state doc, not a changelog. As you finish a Pending
+item, move it to Built as a one-line pointer to its spec and delete the rationale —
+the specs and commit history hold the detail.*
+
 Consolidates and **supersedes** four earlier plans (now deleted):
 `PLAN-astfix.md`, `PLAN-astfix-latex.md`, `PLAN-typst-punct.md`, and
 `astfix-value-less-parents.md`. The `astfix` ast-grep wrapper is replaced entirely
@@ -19,34 +23,19 @@ modes/output, edit-splice, extension dispatch, `--ascii` atomic-fail), the typst
 ellipsis (text scope, both modes), and typst **quotes** for `--pretty`/`--ascii` (verbatim
 `SmartQuoter` port in `src/smartquote.rs`, per-paragraph simulation, straighten-where-safe
 with a fixpoint decision, `#(sym.quote.*)` respell under `--ascii`), all with tests
-including a PDF oracle. The quote walk now models rendered context (`before`/quoter-stack)
-from what each node *renders to*, not its source spelling — inline-raw as text, escape/
-shorthand via their rendered char, and `#`-calls poisoning their paragraph (objects vs
-inline blocks are one CST shape). A smart-quote glyph *following* a `@ref` is now classified
-unsafe (the ref renders `[supplement] [number]`, so the trailing `before` is the
-document-global digit — `@sec’s` would mis-straighten to a prime; reuses the
-keep-literal/`#(sym.quote.*)` path). A supplement's own quotes still straighten (the walk
-descends first, marks opaque after). A bare link was found *not* to need this: typst absorbs
-a following quote into the URL and re-smartquotes it locally, so straightening round-trips
-(oracle-verified). One residual gap (pre-existing, narrow): an *existing ASCII* quote glued
-to a ref still advances the simulated quoter on the stale pre-ref `before`, so it can
-mis-decide a later glyph — see [specs/typst.md](specs/typst.md) §Quotes. **Pending:** respelling quote glyphs
-*inside* a poisoned call's content under `--ascii` (they currently hit tier-3 — a context-free
-descend-to-respell pass; see [specs/typst.md](specs/typst.md) §Quotes); *implementing* the
-render-changing
-`--fix` quote pass (semantics settled — same simulation as the safe passes, relaxed to change
-the render on the unsafe residue; see [specs/typst.md](specs/typst.md) §Quotes and Decision
-log #11), latex, julia (incl. its tier-2/3 logic), latex/julia map generation, and the
-migration (ast-grep removal, nvim repoint, install/completion).
+including a PDF oracle. The quote pass models rendered context, poisons `#`-call
+paragraphs, treats a glyph abutting a `@ref` as unsafe, and (under `--ascii`) respells
+every glyph the simulation didn't straighten — full semantics, plus a known narrow gap (an
+existing ASCII quote glued to a ref), in [specs/typst.md](specs/typst.md) §Quotes (commits
+`0160c77`, `e552afb`). **Pending:** the render-changing `--fix` quote pass (semantics:
+[specs/typst.md](specs/typst.md) §Quotes, Decision log #11); latex and julia modules (incl.
+julia tier-2/3); latex/julia map generation; and the migration (ast-grep removal, nvim
+repoint, install/completion).
 
-**Versions — track current.** Built against typst-syntax **0.15.0** (current release;
-typst CLI 0.15.0 is the test oracle). Not pinned — bump to each new typst release. The
-one lockstep constraint: the quote predicate is a verbatim port of typst's `SmartQuoter`
-(`typst-library/src/text/smartquote.rs`) — a self-contained zero-lookahead state
-machine, *not* the layout/PDF stack — so re-check that ~50-line function against upstream
-when bumping (the oracle tests catch a drift). The resolver is a known-buggy, changing
-target (typst#7615); the port reproduces it verbatim so canon predicts typst's *actual*
-render.
+**Versions — track current.** Built against typst-syntax **0.15.0** (also the test-oracle
+CLI); not pinned — bump per typst release. Lockstep constraint: the quote predicate is a
+verbatim port of typst's `SmartQuoter`, re-checked against upstream on each bump. Port
+source, the re-check procedure, and the typst#7615 rationale: `src/smartquote.rs`.
 
 **Sibling, not part of `canon`:** the Julia `inline↔function` toggle lives in the
 nvim config (`PLAN-julia-fndef-toggle.md`) — it is a cursor point-op with no
