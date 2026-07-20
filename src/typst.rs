@@ -1,13 +1,14 @@
 use crate::edit::{splice, Edit};
+use crate::smartquote::{is_default_ignorable, SmartQuoter};
 use crate::symbols::typst as map;
 use crate::{Conversion, Mode, Tier3, Tier3Kind};
 use std::ops::Range;
-use typst_syntax::{parse, LinkedNode, SyntaxKind};
+use typst_syntax::{ast, parse, LinkedNode, SyntaxKind};
 
-/// Canonicalize typst source. Two disjoint conversions over one parse: the symbol
-/// sweep (math scope, name↔glyph, mode-dependent) and punctuation (text scope,
-/// glyph→ASCII, both modes). They never touch the same bytes. Quotes are not yet
-/// handled — they need paragraph-level realization state (see `punct`).
+/// Canonicalize typst source. Three disjoint conversions over one parse: the symbol
+/// sweep (math scope, name↔glyph, mode-dependent), punctuation (text scope, dash/ellipsis
+/// glyph→ASCII, both modes), and quotes (text scope, glyph→ASCII where a `SmartQuoter`
+/// simulation proves it re-renders identically). They never touch the same bytes.
 pub fn convert(src: &str, mode: Mode) -> Conversion {
     let root = parse(src);
     let node = LinkedNode::new(&root);
@@ -15,6 +16,7 @@ pub fn convert(src: &str, mode: Mode) -> Conversion {
     let mut equations = Vec::new();
     symbols(&node, src, false, mode, &mut edits, &mut equations);
     punct(&node, src, &mut edits);
+    quotes(&node, src, mode, &mut edits);
     // --ascii is total-or-error: any non-ASCII the sweep didn't convert is a tier-3
     // site. --pretty carries no such obligation.
     let tier3 = match mode {
@@ -102,9 +104,7 @@ fn symbols(
 /// skip its subtree.
 ///
 /// Only conversions decidable from immediate neighbours are done here; quotes need
-/// paragraph-realization state (typst's `SmartQuoter` resolves an ASCII quote to
-/// open/close/apostrophe/prime from the flattened preceding text and a per-paragraph
-/// nesting stack) and are left for a dedicated pass.
+/// paragraph-realization state and are handled by `quotes`.
 fn punct(node: &LinkedNode, src: &str, edits: &mut Vec<Edit>) {
     if node.kind() == SyntaxKind::Raw {
         return; // raw body is `Text` but verbatim — never rewrite it
@@ -195,6 +195,281 @@ fn chunk(mut n: usize) -> Vec<char> {
         _ => {}
     }
     out
+}
+
+/// The four default (English) smart-quote glyphs canon converts, as `(double, open)`.
+/// A glyph from a `#set text(lang:…)` set (`«»`, `„“`, …) is out of scope — matching
+/// only these is what keeps the `SmartQuoter` simulation (which assumes the default set)
+/// sound. `None` for any other char.
+fn glyph_kind(c: char) -> Option<(bool, bool)> {
+    match c {
+        '“' => Some((true, true)),
+        '”' => Some((true, false)),
+        '‘' => Some((false, true)),
+        '’' => Some((false, false)),
+        _ => None,
+    }
+}
+
+/// A quote occurrence in a paragraph's rendered stream. `glyph` is `Some` for a literal
+/// smart-quote glyph (a conversion candidate); `None` for an existing ASCII `'`/`"`
+/// (never rewritten, but it advances the quoter and so constrains nearby glyphs).
+struct QToken {
+    range: Range<usize>,
+    /// `"` vs `'` — which quote kind drives the `SmartQuoter`.
+    double: bool,
+    glyph: Option<char>,
+    /// The rendered char immediately preceding this quote (`None` = paragraph start).
+    before: Option<char>,
+    /// The glyph this quote renders to in the *original* source — the target the
+    /// converted paragraph must reproduce.
+    target: char,
+}
+
+/// Straighten literal smart-quote glyphs to ASCII `'`/`"` where a per-paragraph
+/// `SmartQuoter` simulation proves the ASCII re-renders the exact same glyph with no
+/// downstream corruption (typst#7615). Unsafe glyphs are kept literal under `--pretty`
+/// (the deterministic workaround) and respelled `#(sym.quote.*)` under `--ascii` (exact,
+/// so quotes never reach tier-3). Existing ASCII quotes are never rewritten.
+fn quotes(node: &LinkedNode, src: &str, mode: Mode, edits: &mut Vec<Edit>) {
+    let mut walk = QuoteWalk {
+        src,
+        mode,
+        edits,
+        quoter: SmartQuoter::new(),
+        before: None,
+        para: Vec::new(),
+        poisoned: false,
+    };
+    walk.walk(node);
+    walk.flush(); // the final paragraph (no trailing Parbreak)
+}
+
+/// Per-paragraph simulation state. The walk flattens each paragraph into `para` (a
+/// rendered stream of `QToken`s), resetting `quoter`/`before` at every paragraph
+/// boundary — exactly as typst's `collect` constructs one `SmartQuoter` per paragraph.
+struct QuoteWalk<'a> {
+    src: &'a str,
+    mode: Mode,
+    edits: &'a mut Vec<Edit>,
+    quoter: SmartQuoter,
+    before: Option<char>,
+    para: Vec<QToken>,
+    /// Set when the current paragraph contains a `#`-introduced code expression
+    /// (a `FuncCall`, `#let`, `#if`, …). `#footnote[…]` (an object, own paragraph)
+    /// and `#emph[…]` (inline, shares the quoter+stack) are indistinguishable
+    /// locally, so a paragraph with any call straightens **nothing** — the
+    /// conservative in-fence price. See specs/quote-context-bug.md.
+    poisoned: bool,
+}
+
+impl QuoteWalk<'_> {
+    /// End the current paragraph: decide + emit, then reset the quoter and context so the
+    /// next paragraph simulates independently.
+    fn boundary(&mut self) {
+        self.flush();
+        self.quoter = SmartQuoter::new();
+        self.before = None;
+    }
+
+    /// Walk markup in source order, tracking the `before` char (last rendered
+    /// non-default-ignorable codepoint) and recording quote tokens. Each node
+    /// contributes what it *renders to*, not its source spelling:
+    /// - equations and block raw are objects → `\u{FFFC}` (equations) or a paragraph
+    ///   boundary (block raw); the symbol sweep owns math, so neither is descended.
+    /// - inline raw renders as text → its body's last non-ignorable char.
+    /// - escapes/shorthands → their rendered char, subject to the default-ignorable rule
+    ///   (`~`→NBSP sets `before`; `-?`→soft hyphen leaves it untouched).
+    /// - `#`-introduced code (`FuncCall`, `#let`, …) poisons the paragraph and is not
+    ///   descended (see `poisoned`); markup strong/emph flow inline and share the quoter.
+    fn walk(&mut self, node: &LinkedNode) {
+        match node.kind() {
+            SyntaxKind::Parbreak => self.boundary(),
+            SyntaxKind::Space => self.before = Some(' '),
+            SyntaxKind::Linebreak => self.before = Some('\n'),
+            // An equation is always an object: it renders as one replacement char.
+            SyntaxKind::Equation => self.before = Some('\u{FFFC}'),
+            // Block raw is a standalone block (own paragraph); inline raw realises to
+            // text, so its rendered contribution is its body's last non-ignorable char.
+            SyntaxKind::Raw => match node.get().cast::<ast::Raw>() {
+                Some(raw) if raw.block() => self.boundary(),
+                Some(raw) => {
+                    if let Some(c) = raw
+                        .lines()
+                        .rev()
+                        .flat_map(|line| line.get().chars().rev())
+                        .find(|&c| !is_default_ignorable(c))
+                    {
+                        self.before = Some(c);
+                    }
+                }
+                None => self.before = Some('\u{FFFC}'),
+            },
+            // A heading / list item is its own paragraph for quote resolution.
+            SyntaxKind::Heading
+            | SyntaxKind::ListItem
+            | SyntaxKind::EnumItem
+            | SyntaxKind::TermItem => {
+                self.boundary();
+                self.walk_children(node);
+                self.boundary();
+            }
+            SyntaxKind::SmartQuote => {
+                let double = &self.src[node.range()] == "\"";
+                let before = self.before;
+                let target = self.quoter.quote(before, double);
+                self.para.push(QToken {
+                    range: node.range(),
+                    double,
+                    glyph: None,
+                    before,
+                    target,
+                });
+                self.before = Some(target);
+            }
+            SyntaxKind::Text => self.text(node.range()),
+            // Escape (`\"`, `\u{2013}`) and shorthand (`~`, `-?`, `--`) render to a single
+            // char. Take the rendered char (not the source bytes) and apply `text()`'s
+            // default-ignorable rule: `~`→NBSP updates `before`, `-?`→soft hyphen doesn't.
+            SyntaxKind::Escape => {
+                self.rendered_char(node.get().cast::<ast::Escape>().map(|e| e.get()))
+            }
+            SyntaxKind::Shorthand => {
+                self.rendered_char(node.get().cast::<ast::Shorthand>().map(|s| s.get()))
+            }
+            _ => self.walk_children(node),
+        }
+    }
+
+    /// Advance `before` past a node that renders to a single `char` (escape/shorthand),
+    /// skipping default-ignorable codepoints exactly as `text()` does for prose chars.
+    fn rendered_char(&mut self, c: Option<char>) {
+        if let Some(c) = c.filter(|&c| !is_default_ignorable(c)) {
+            self.before = Some(c);
+        }
+    }
+
+    /// Walk a node's children, but poison the paragraph at any `#`-introduced code
+    /// expression and skip its subtree. In markup, `#…` parses as a `Hash` leaf followed
+    /// by one code node (`FuncCall`, `LetBinding`, …); descending would (a) let an inner
+    /// `Parbreak` wrongly reset the outer quoter and (b) feed the call's quotes into the
+    /// outer stack simulation — unsound, since an inline call (`#emph`) shares that stack
+    /// but an object call (`#footnote`) does not, and canon can't tell them apart locally.
+    fn walk_children(&mut self, node: &LinkedNode) {
+        let mut skip_next = false;
+        for child in node.children() {
+            if skip_next {
+                skip_next = false; // the code expression introduced by the preceding `#`
+                continue;
+            }
+            if child.kind() == SyntaxKind::Hash {
+                self.poisoned = true;
+                skip_next = true;
+                continue;
+            }
+            self.walk(&child);
+        }
+    }
+
+    /// Scan a `Text` leaf char by char. Smart-quote glyphs are conversion candidates
+    /// (they render as themselves and never advance the quoter, but are a later quote's
+    /// `before`); every other non-ignorable char just updates `before`.
+    fn text(&mut self, range: Range<usize>) {
+        let base = range.start;
+        for (off, c) in self.src[range].char_indices() {
+            if let Some((double, _)) = glyph_kind(c) {
+                self.para.push(QToken {
+                    range: base + off..base + off + c.len_utf8(),
+                    double,
+                    glyph: Some(c),
+                    before: self.before,
+                    target: c,
+                });
+                self.before = Some(c);
+            } else if !is_default_ignorable(c) {
+                self.before = Some(c);
+            }
+        }
+    }
+
+    /// Decide the straighten-set for the current paragraph and emit edits.
+    fn flush(&mut self) {
+        if self.para.is_empty() {
+            self.poisoned = false;
+            return;
+        }
+        // A poisoned paragraph (contains a `#`-call) straightens nothing — the render is
+        // trivially preserved. Under `--ascii` its glyphs still respell (`#(sym.quote.*)`).
+        let safe = if self.poisoned {
+            vec![false; self.para.len()]
+        } else {
+            decide(&self.para)
+        };
+        for (t, &safe) in self.para.iter().zip(&safe) {
+            let Some(g) = t.glyph else { continue }; // existing ASCII quotes untouched
+            let replacement = if safe {
+                if t.double { "\"" } else { "'" }.to_string()
+            } else {
+                match self.mode {
+                    Mode::Pretty => continue, // unsafe → keep the literal glyph
+                    Mode::Ascii => respell(g),
+                }
+            };
+            self.edits.push(Edit {
+                range: t.range.clone(),
+                replacement,
+            });
+        }
+        self.para.clear();
+        self.poisoned = false;
+    }
+}
+
+/// Choose which glyph tokens to straighten so that simulating the *converted* paragraph
+/// reproduces every quote's original render. Interdependence is only through the quoter
+/// stack: straightening a glyph makes it advance the stack (push/pop), which can corrupt
+/// a later quote. Start optimistic (straighten all glyphs), simulate, and on the first
+/// mismatch drop the culprit straightening; repeat to a fixpoint (the set only shrinks).
+/// Returns a per-token "safe to straighten" flag (always false for ASCII tokens).
+fn decide(para: &[QToken]) -> Vec<bool> {
+    let mut set: Vec<bool> = para.iter().map(|t| t.glyph.is_some()).collect();
+    loop {
+        let mut quoter = SmartQuoter::new();
+        let mut bad = None;
+        for (i, t) in para.iter().enumerate() {
+            let advancing = t.glyph.is_none() || set[i];
+            if !advancing {
+                continue; // kept-literal glyph: no stack change, renders as itself
+            }
+            if quoter.quote(t.before, t.double) != t.target {
+                bad = Some(i);
+                break;
+            }
+        }
+        let Some(i) = bad else { return set };
+        // A straightened glyph that mis-renders is itself the culprit; a mis-rendering
+        // ASCII token was corrupted by an earlier straightening (an ASCII token alone
+        // always reproduces its original render), so drop the nearest one before it.
+        let culprit = if para[i].glyph.is_some() {
+            i
+        } else {
+            (0..i)
+                .rev()
+                .find(|&j| para[j].glyph.is_some() && set[j])
+                .expect("mis-rendered ASCII token implies an earlier straightened glyph")
+        };
+        set[culprit] = false;
+    }
+}
+
+/// Respell an unsafe glyph as its exact `#sym.quote.*` markup (`--ascii`). Parenthesized
+/// so it terminates cleanly against any following char and consumes no surrounding space,
+/// unlike a bare `#sym.quote.…` (which eats a trailing space and needs a leading one).
+fn respell(g: char) -> String {
+    let (double, open) = glyph_kind(g).expect("respell called on a non-quote glyph");
+    let lr = if open { "l" } else { "r" };
+    let sd = if double { "double" } else { "single" };
+    format!("#(sym.quote.{lr}.{sd})")
 }
 
 /// Collect every maximal run of non-ASCII the sweep left unconverted as a tier-3 site

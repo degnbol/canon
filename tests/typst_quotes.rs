@@ -1,0 +1,129 @@
+//! Quotes (text scope) — straighten literal smart-quote glyphs to ASCII where a
+//! `SmartQuoter` simulation proves the render round-trips; keep literal (`--pretty`) or
+//! respell `#(sym.quote.*)` (`--ascii`) where it wouldn't (typst#7615). Render-equality
+//! of every case is asserted by the oracle; these pin the exact source rewrites.
+use canon::{typst::convert, Mode};
+
+fn pretty(src: &str) -> String {
+    convert(src, Mode::Pretty).output
+}
+fn ascii(src: &str) -> String {
+    convert(src, Mode::Ascii).output
+}
+
+#[test]
+fn safe_glyphs_straighten() {
+    assert_eq!(pretty("“x” and ‘y’"), r#""x" and 'y'"#);
+    // nested pairs round-trip — the quoter re-opens/closes correctly
+    assert_eq!(pretty("“He said ‘hi’” ok"), r#""He said 'hi'" ok"#);
+    // a closing-single after a letter re-renders as the same apostrophe glyph
+    assert_eq!(pretty("don’t"), "don't");
+    assert_eq!(pretty("José’s"), "José's");
+}
+
+#[test]
+fn unsafe_glyphs_kept_literal_under_pretty() {
+    // leading apostrophe: `'tis` would re-open (‘tis), corrupting the render
+    assert_eq!(pretty("’tis"), "’tis");
+    // an apostrophe glyph after a digit would straighten to a prime (5′), not 5’
+    assert_eq!(pretty("5’ and “q”"), "5’ and \"q\"");
+}
+
+#[test]
+fn existing_ascii_quotes_untouched() {
+    // canon never rewrites ASCII quotes in either mode — they are already the target form
+    assert_eq!(pretty(r#""x" and 'y'"#), r#""x" and 'y'"#);
+    assert_eq!(ascii(r#""x" and 'y'"#), r#""x" and 'y'"#);
+}
+
+#[test]
+fn ascii_respells_unsafe_glyphs_never_tier3() {
+    let conv = convert("’tis", Mode::Ascii);
+    assert_eq!(conv.output, "#(sym.quote.r.single)tis");
+    assert!(conv.tier3.is_empty(), "respelled quotes must not be tier-3");
+    // safe glyphs still straighten under --ascii
+    assert_eq!(ascii("“x”"), r#""x""#);
+    // mixed: safe pair straightens, unsafe apostrophe respells
+    assert_eq!(ascii("“ok” ’tis"), r#""ok" #(sym.quote.r.single)tis"#);
+}
+
+#[test]
+fn respell_covers_all_four_glyphs() {
+    // each glyph in a context where straightening would mis-render, so all four respell.
+    // (a lone opening quote is *safe* — `"`/`'` open by default — so the unsafe contexts
+    // are: leading/prime apostrophe, an open-single after a letter, a lone close, and an
+    // open-double forced to close by a preceding open.)
+    assert_eq!(ascii("’tis"), "#(sym.quote.r.single)tis");
+    assert_eq!(ascii("a‘"), "a#(sym.quote.l.single)");
+    assert_eq!(ascii("”"), "#(sym.quote.r.double)");
+    assert_eq!(ascii(r#""x“"#), r#""x#(sym.quote.l.double)"#);
+}
+
+#[test]
+fn paragraph_state_resets_on_parbreak() {
+    // each paragraph simulates independently: para 1's unsafe apostrophe does not leak
+    // into para 2, where the pair is safe
+    assert_eq!(pretty("’tis\n\n“ok”"), "’tis\n\n\"ok\"");
+}
+
+#[test]
+fn object_before_makes_apostrophe() {
+    // an equation is an object (\u{FFFC}); a following single quote is an apostrophe, so
+    // the glyph straightens safely
+    assert_eq!(pretty("$x$’s"), "$x$'s");
+}
+
+#[test]
+fn scope_excludes_raw_code_comments_math() {
+    assert_eq!(pretty("`“x”`"), "`“x”`");
+    assert_eq!(pretty("```\n“x”\n```"), "```\n“x”\n```");
+    assert_eq!(pretty(r#"#let s = "“x”""#), r#"#let s = "“x”""#);
+    assert_eq!(pretty("// “x” ’tis"), "// “x” ’tis");
+    // glyphs inside a math string literal are not text scope
+    assert_eq!(pretty(r#"$"“x”"$"#), r#"$"“x”"$"#);
+}
+
+#[test]
+fn nested_content_blocks_share_the_paragraph_quoter() {
+    // strong/emph flow inline; quotes inside resolve against the outer paragraph
+    assert_eq!(pretty("*bold “q”* end"), r#"*bold "q"* end"#);
+}
+
+#[test]
+fn func_call_poisons_its_paragraph() {
+    // `#footnote[…]` is an object (own paragraph); its leading apostrophe *opens* there,
+    // so straightening to `'tis` would re-render `‘tis`. Since `#footnote`/`#emph` are
+    // indistinguishable locally, a paragraph with any call straightens nothing.
+    assert_eq!(pretty("word#footnote[’tis]"), "word#footnote[’tis]");
+    // whole-paragraph poison, not just the adjacent quote: a pair that would straighten
+    // on its own stays literal once a call shares the paragraph.
+    assert_eq!(pretty("“a” #box[x] “b”"), "“a” #box[x] “b”");
+    // poison does not leak: a clean earlier paragraph still straightens.
+    assert_eq!(pretty("“ok”\n\n#box[x] “b”"), "\"ok\"\n\n#box[x] “b”");
+    // markup emph is *not* a call — it shares the quoter and still straightens.
+    assert_eq!(pretty("_em ‘s’_"), "_em 's'_");
+}
+
+#[test]
+fn inline_raw_before_is_its_body_not_an_object() {
+    // inline raw renders as text, so a following `’` sees a numeric `before` → prime,
+    // not the object-apostrophe it would get if raw were treated as `\u{FFFC}`. The glyph
+    // is `’`, not `′`, so straightening is unsafe → kept literal.
+    assert_eq!(pretty("`5`’"), "`5`’");
+    // a following letter after inline-raw text is an apostrophe → straightens.
+    assert_eq!(pretty("`code`’s"), "`code`'s");
+}
+
+#[test]
+fn shorthand_and_escape_use_rendered_char() {
+    // `~` renders to NBSP (whitespace), so the trailing `”` *opens* rather than closes;
+    // straightening it would re-render `“` — kept literal. The leading `“` is safe.
+    assert_eq!(pretty("“~”"), "\"~”");
+    // `-?` renders a soft hyphen (default-ignorable): `before` is unaffected, so the
+    // apostrophe after a letter still straightens.
+    assert_eq!(pretty("don-?’t"), "don-?'t");
+    // `\u{41}` renders 'A' — an alphabetic `before` → apostrophe → straightens. Taking the
+    // last source byte ('}') instead would open `‘` and keep the glyph literal (the render
+    // oracle can't tell these apart, since both re-render `’`, so pin the rewrite here).
+    assert_eq!(pretty(r"\u{41}’s"), r"\u{41}'s");
+}

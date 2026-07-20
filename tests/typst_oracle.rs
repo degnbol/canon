@@ -82,6 +82,53 @@ fn ascii_reverse_padding_preserves_render() {
 }
 
 #[test]
+fn quote_conversions_preserve_rendered_text() {
+    // Every quote rewrite — straighten (safe), keep-literal (#7615 unsafe), and --ascii
+    // respell — must re-render the exact original glyphs. Covers safe pairs, nested,
+    // apostrophes, prime-after-digit, object-before, mixed safe/unsafe, and paragraph
+    // reset. Both modes.
+    let fixtures = [
+        "“x” and ‘y’",
+        "“He said ‘hi’” ok",
+        "don’t stop",
+        "José’s car",
+        "’tis the season", // leading apostrophe: unsafe, stays literal / respells
+        "5’ and “q”",      // prime-after-digit apostrophe glyph stays literal
+        "$x$’s value",     // object before → apostrophe
+        "“x” ’tis “y”",    // mixed safe/unsafe in one paragraph
+        "‘a’ ‘b’ ‘c’",
+        "*bold “q”* and _em ‘s’_",
+        "first ’tis\n\nsecond “ok”", // per-paragraph reset
+        // typst#7615 triggers that must stay literal (--pretty) / respell (--ascii):
+        "Jose\u{301}’s car", // decomposed é (e + U+0301) — the real #7615 trigger
+        "(TNT)’s logo",      // apostrophe after `)` mis-resolves to opening
+        "“’Tis some visitor,”", // jwodder: leading apostrophe inside a quotation
+        // context modelled from the render, not source spelling (quote-context-bug.md):
+        "word#footnote[’tis] here", // FuncCall poisons its paragraph (object, fresh para)
+        "text #box[‘q’] end",       // FuncCall content block not descended
+        "value `5`’ more",          // inline raw renders as text → numeric `before` (prime)
+        "“~”",                      // shorthand renders NBSP → trailing quote opens
+        "don-?’t stop",             // soft hyphen is default-ignorable → `before` untouched
+        "say \\u{41}’s now",        // escape's rendered char ('A'), not its last byte ('}')
+    ];
+    let Some(_) = render("probe") else {
+        eprintln!("SKIP typst_oracle: `typst`/`pdftotext` not on PATH");
+        return;
+    };
+    for src in fixtures {
+        for mode in [Mode::Pretty, Mode::Ascii] {
+            let out = convert(src, mode).output;
+            let before = render(src).expect("render before");
+            let after = render(&out).expect("render after");
+            assert_eq!(
+                before, after,
+                "render diverged ({mode:?}) for {src:?} -> {out:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn adjacency_guards_hold_render() {
     // Hazards where a glyph abuts an ASCII shorthand and must NOT be reduced. Asserts
     // render-equality without requiring a change, so a regressed guard (which would

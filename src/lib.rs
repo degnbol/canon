@@ -1,11 +1,12 @@
 pub mod edit;
+pub mod smartquote;
 pub mod symbols;
 pub mod typst;
 
 use std::path::Path;
 
 /// What transform to apply. The modes differ only on the semantic-glyph axis.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     /// Semantic glyphs as unicode (α, ≤, ∈); punctuation ASCII. Best-effort.
     Pretty,

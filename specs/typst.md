@@ -112,10 +112,24 @@ driven as `typst-layout/src/inline/collect.rs` drives it:
   body's last char (it is text, not an object); paragraph-start → space.
 - **only ASCII `'`/`"` advance the quoter**; a literal glyph is plain text (never touches
   the stack, but is a later quote's `before`).
-- **A `FuncCall` poisons its paragraph.** `#emph[…]` (inline, shares the quoter+stack) and
-  `#footnote[…]` (an object, own paragraph) are indistinguishable locally, so canon
-  straightens nothing in a paragraph containing a call — the conservative in-fence price.
-  See [quote-context-bug.md](quote-context-bug.md).
+- **A `#`-call poisons its paragraph.** `#emph[…]` (inline — shares the quoter+stack) and
+  `#footnote[…]` (an object — its own paragraph) are one CST shape (`Hash`+`FuncCall`);
+  telling them apart needs name resolution (`#let mb = box` aliasing) — out of fence.
+  Neither blind choice is safe: sharing the quoter breaks objects, forcing `\u{FFFC}`
+  breaks inline blocks. And because an inline call shares the *stack*, its inner quotes can
+  flip a *later* quote in the same paragraph (`"a #emph[b"] c” d`) — so guarding only the
+  *adjacent* quote is unsound. Canon therefore straightens **nothing** in a paragraph
+  containing a call and does not descend into the call's content. Conservative, and
+  trivially render-safe (straighten-nothing ⇒ identical render).
+- **A ref/link leaves `before` unknown.** `@ref` and auto-detected bare URLs render inline
+  text whose last char depends on document-global state (numbering, supplement, URL body) —
+  not locally decidable, the same category as `#set text(lang)` and name-resolution. So a
+  smart-quote glyph **immediately abutting** one is treated as **unsafe**: typst would
+  resolve a straight `'` against the ref's rendered char and can produce the wrong glyph
+  (e.g. `@sec’s` renders an apostrophe `’`, but `@sec's` renders a *prime* `′` — the ref's
+  numbering ends in a digit and typst's prime-after-number rule fires). Unlike a `#`-call
+  this does **not** poison the paragraph: a ref/link doesn't advance the quoter stack, so
+  only the abutting glyph is affected — quotes elsewhere in the paragraph still straighten.
 
 A glyph is **safe** iff, simulating the *converted* paragraph (existing ASCII quotes and
 straightened glyphs advance the quoter, kept-literal glyphs don't), the inserted ASCII
@@ -126,9 +140,13 @@ is reliable; every #7615 trigger comes out unsafe.
 
 - `--pretty` / `--ascii` (behaviour-preserving): safe → clean `"`/`'`. Unsafe → **kept
   literal** (`--pretty`; deterministic, the typst#7615 workaround) or
-  **`#sym.quote.{l,r}.{single,double}`** (`--ascii`; exact, so quotes never hit tier-3;
-  `\u{XXXX}` is last resort). Attach to a following letter via `#(sym.quote.r.single)` or
-  a `;` terminator — a bare `#sym… x` inserts a space.
+  **`#sym.quote.{l,r}.{single,double}`** (`--ascii`; exact, so a *reached* glyph never hits
+  tier-3; `\u{XXXX}` is last resort). Attach to a following letter via `#(sym.quote.r.single)`
+  or a `;` terminator — a bare `#sym… x` inserts a space.
+  - *Gap (planned):* glyphs **inside a poisoned `#`-call's content** are not reached, so
+    under `--ascii` they stay non-ASCII → tier-3 → atomic-fail. Respelling them in place is
+    context-free and render-safe (it needs no outer simulation), so a descend-to-respell
+    pass would close this without breaking the poison; not yet built.
 - `--fix` (opt-in, render-**changing**; *planned, not yet built*; see [cli.md](cli.md)): the *same* simulation and
   safe-straighten step as above, merely permitted to change the render on the unsafe residue —
   **not** a simpler blind straighten. Safe → `"`/`'`. Unsafe / wrong-direction → the explicit

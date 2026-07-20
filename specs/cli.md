@@ -78,8 +78,11 @@ canon --stdin-filepath FILE < b   # stdin→stdout (conform); mode flags apply
 canon --fix -w FILE               # + render-changing quote normalization
 ```
 
-Under `--ascii`, quotes never reach tier-3: an unsafe glyph has an exact ASCII respelling
-(`#sym.quote.*`), so it is a tier-2 rewrite, not an error (see [typst.md](typst.md)).
+Under `--ascii`, a *reached* quote glyph never reaches tier-3: an unsafe glyph has an exact
+ASCII respelling (`#sym.quote.*`), so it is a tier-2 rewrite, not an error. The one gap: a
+glyph **inside a `#`-call's content** is not reached (the quote pass poisons and does not
+descend into calls — see [typst.md](typst.md)), so it currently stays non-ASCII and
+atomic-fails. A context-free descend-to-respell pass would close this; planned, not built.
 
 Language dispatch is by extension (from `FILE` or `--stdin-filepath`); an unknown
 extension is a clean error.
