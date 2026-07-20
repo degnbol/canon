@@ -105,6 +105,25 @@ fn func_call_poisons_its_paragraph() {
 }
 
 #[test]
+fn ref_abutting_glyph_kept_literal() {
+    // a ref renders document-global numbering, so a glyph glued to it sees an unknown
+    // `before`: `@sec`'s number ends in a digit → typst renders a prime, not the source
+    // apostrophe. Straightening (`see@sec's`) would flip the render → kept literal.
+    assert_eq!(pretty("see@sec’s"), "see@sec’s");
+    // a ref does not poison the paragraph: a quote elsewhere still straightens.
+    assert_eq!(pretty("“q” @sec’s"), "\"q\" @sec’s");
+    // a *supplemented* ref renders `[supplement] [number]`, so a trailing glyph still sees
+    // the document-global number — kept literal despite the supplement.
+    assert_eq!(pretty("see @sec[x]’s"), "see @sec[x]’s");
+    // but the supplement's *own* quotes are local content and straighten.
+    assert_eq!(pretty("@sec[Fig “x”]"), r#"@sec[Fig "x"]"#);
+    assert_eq!(pretty("@sec[“x”]"), r#"@sec["x"]"#);
+    // a bare link is not this hazard: typst absorbs a following quote and re-smartquotes it
+    // against the URL's own last char, so straightening round-trips (both quotes straighten).
+    assert_eq!(pretty("a ‘https://x.com’ b"), "a 'https://x.com' b");
+}
+
+#[test]
 fn inline_raw_before_is_its_body_not_an_object() {
     // inline raw renders as text, so a following `’` sees a numeric `before` → prime,
     // not the object-apostrophe it would get if raw were treated as `\u{FFFC}`. The glyph

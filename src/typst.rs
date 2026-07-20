@@ -221,6 +221,10 @@ struct QToken {
     glyph: Option<char>,
     /// The rendered char immediately preceding this quote (`None` = paragraph start).
     before: Option<char>,
+    /// `before` came from a ref/link, whose rendered last char is document-global and so
+    /// not locally decidable. Forces a glyph token unsafe (its straightened render can't
+    /// be predicted; see `walk`).
+    opaque: bool,
     /// The glyph this quote renders to in the *original* source — the target the
     /// converted paragraph must reproduce.
     target: char,
@@ -238,6 +242,7 @@ fn quotes(node: &LinkedNode, src: &str, mode: Mode, edits: &mut Vec<Edit>) {
         edits,
         quoter: SmartQuoter::new(),
         before: None,
+        before_opaque: false,
         para: Vec::new(),
         poisoned: false,
     };
@@ -254,6 +259,9 @@ struct QuoteWalk<'a> {
     edits: &'a mut Vec<Edit>,
     quoter: SmartQuoter,
     before: Option<char>,
+    /// Whether `before` came from a ref/link (its rendered last char is document-global).
+    /// Set true when a ref/link renders; any concretely rendered char clears it.
+    before_opaque: bool,
     para: Vec<QToken>,
     /// Set when the current paragraph contains a `#`-introduced code expression
     /// (a `FuncCall`, `#let`, `#if`, …). `#footnote[…]` (an object, own paragraph)
@@ -269,7 +277,15 @@ impl QuoteWalk<'_> {
     fn boundary(&mut self) {
         self.flush();
         self.quoter = SmartQuoter::new();
-        self.before = None;
+        self.set_before(None);
+    }
+
+    /// Record the last rendered char, clearing the ref/link opacity flag: a concretely
+    /// rendered char supersedes any upstream ref/link whose trailing glyph was
+    /// document-global.
+    fn set_before(&mut self, c: Option<char>) {
+        self.before = c;
+        self.before_opaque = false;
     }
 
     /// Walk markup in source order, tracking the `before` char (last rendered
@@ -285,10 +301,25 @@ impl QuoteWalk<'_> {
     fn walk(&mut self, node: &LinkedNode) {
         match node.kind() {
             SyntaxKind::Parbreak => self.boundary(),
-            SyntaxKind::Space => self.before = Some(' '),
-            SyntaxKind::Linebreak => self.before = Some('\n'),
+            SyntaxKind::Space => self.set_before(Some(' ')),
+            SyntaxKind::Linebreak => self.set_before(Some('\n')),
             // An equation is always an object: it renders as one replacement char.
-            SyntaxKind::Equation => self.before = Some('\u{FFFC}'),
+            SyntaxKind::Equation => self.set_before(Some('\u{FFFC}')),
+            // A ref (`@label`) renders `[supplement] [number]`: the supplement (if any) is
+            // ordinary local content, but the *number* renders after it and its last char
+            // is document-global (a digit the source never shows). So descend first — a
+            // supplement's own quotes resolve against the pre-ref `before` and straighten
+            // normally — then mark `before` opaque, forcing a glyph *following* the ref
+            // unsafe (`@sec's` renders a prime, not the source apostrophe). This does not
+            // poison the paragraph: a ref doesn't advance the quoter stack.
+            //
+            // A bare `Link` needs no such marking: typst absorbs a following straight quote
+            // into the URL and re-smartquotes it against the URL's own (source-visible) last
+            // char, so straightening round-trips (verified, incl. a URL ending in a digit).
+            SyntaxKind::Ref => {
+                self.walk_children(node);
+                self.before_opaque = true;
+            }
             // Block raw is a standalone block (own paragraph); inline raw realises to
             // text, so its rendered contribution is its body's last non-ignorable char.
             SyntaxKind::Raw => match node.get().cast::<ast::Raw>() {
@@ -300,10 +331,10 @@ impl QuoteWalk<'_> {
                         .flat_map(|line| line.get().chars().rev())
                         .find(|&c| !is_default_ignorable(c))
                     {
-                        self.before = Some(c);
+                        self.set_before(Some(c));
                     }
                 }
-                None => self.before = Some('\u{FFFC}'),
+                None => self.set_before(Some('\u{FFFC}')),
             },
             // A heading / list item is its own paragraph for quote resolution.
             SyntaxKind::Heading
@@ -323,9 +354,10 @@ impl QuoteWalk<'_> {
                     double,
                     glyph: None,
                     before,
+                    opaque: self.before_opaque,
                     target,
                 });
-                self.before = Some(target);
+                self.set_before(Some(target));
             }
             SyntaxKind::Text => self.text(node.range()),
             // Escape (`\"`, `\u{2013}`) and shorthand (`~`, `-?`, `--`) render to a single
@@ -345,7 +377,7 @@ impl QuoteWalk<'_> {
     /// skipping default-ignorable codepoints exactly as `text()` does for prose chars.
     fn rendered_char(&mut self, c: Option<char>) {
         if let Some(c) = c.filter(|&c| !is_default_ignorable(c)) {
-            self.before = Some(c);
+            self.set_before(Some(c));
         }
     }
 
@@ -383,11 +415,12 @@ impl QuoteWalk<'_> {
                     double,
                     glyph: Some(c),
                     before: self.before,
+                    opaque: self.before_opaque,
                     target: c,
                 });
-                self.before = Some(c);
+                self.set_before(Some(c));
             } else if !is_default_ignorable(c) {
-                self.before = Some(c);
+                self.set_before(Some(c));
             }
         }
     }
@@ -428,11 +461,13 @@ impl QuoteWalk<'_> {
 /// Choose which glyph tokens to straighten so that simulating the *converted* paragraph
 /// reproduces every quote's original render. Interdependence is only through the quoter
 /// stack: straightening a glyph makes it advance the stack (push/pop), which can corrupt
-/// a later quote. Start optimistic (straighten all glyphs), simulate, and on the first
-/// mismatch drop the culprit straightening; repeat to a fixpoint (the set only shrinks).
-/// Returns a per-token "safe to straighten" flag (always false for ASCII tokens).
+/// a later quote. Start optimistic (straighten every glyph except those with an opaque
+/// `before` — abutting a ref/link, whose straightened render is not locally predictable),
+/// simulate, and on the first mismatch drop the culprit straightening; repeat to a
+/// fixpoint (the set only shrinks). Returns a per-token "safe to straighten" flag (always
+/// false for ASCII tokens).
 fn decide(para: &[QToken]) -> Vec<bool> {
-    let mut set: Vec<bool> = para.iter().map(|t| t.glyph.is_some()).collect();
+    let mut set: Vec<bool> = para.iter().map(|t| t.glyph.is_some() && !t.opaque).collect();
     loop {
         let mut quoter = SmartQuoter::new();
         let mut bad = None;

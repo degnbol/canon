@@ -110,6 +110,10 @@ fn quote_conversions_preserve_rendered_text() {
         "“~”",                      // shorthand renders NBSP → trailing quote opens
         "don-?’t stop",             // soft hyphen is default-ignorable → `before` untouched
         "say \\u{41}’s now",        // escape's rendered char ('A'), not its last byte ('}')
+        // ref/link render a document-global char: a glyph abutting one stays literal.
+        "#set heading(numbering: \"1.\")\n= H <sec>\n\nsee@sec’s work", // ref → digit → prime hazard
+        "#set heading(numbering: \"1.\")\n= H <sec>\n\nsee @sec[x]’s", // supplement + trailing number
+        "a ‘https://x.com’ b",         // bare link: leading opens (safe), trailing kept
     ];
     let Some(_) = render("probe") else {
         eprintln!("SKIP typst_oracle: `typst`/`pdftotext` not on PATH");

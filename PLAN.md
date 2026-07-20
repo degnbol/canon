@@ -22,10 +22,15 @@ with a fixpoint decision, `#(sym.quote.*)` respell under `--ascii`), all with te
 including a PDF oracle. The quote walk now models rendered context (`before`/quoter-stack)
 from what each node *renders to*, not its source spelling — inline-raw as text, escape/
 shorthand via their rendered char, and `#`-calls poisoning their paragraph (objects vs
-inline blocks are one CST shape). **Pending:** classifying a smart-quote glyph abutting a
-`@ref`/bare-link as unsafe (its rendered `before` is document-global, not locally decidable —
-currently mis-straightened, e.g. `@sec’s`→`@sec's` flips an apostrophe to a prime; reuses
-the existing keep-literal/`#(sym.quote.*)` path, no new mechanism); respelling quote glyphs
+inline blocks are one CST shape). A smart-quote glyph *following* a `@ref` is now classified
+unsafe (the ref renders `[supplement] [number]`, so the trailing `before` is the
+document-global digit — `@sec’s` would mis-straighten to a prime; reuses the
+keep-literal/`#(sym.quote.*)` path). A supplement's own quotes still straighten (the walk
+descends first, marks opaque after). A bare link was found *not* to need this: typst absorbs
+a following quote into the URL and re-smartquotes it locally, so straightening round-trips
+(oracle-verified). One residual gap (pre-existing, narrow): an *existing ASCII* quote glued
+to a ref still advances the simulated quoter on the stale pre-ref `before`, so it can
+mis-decide a later glyph — see [specs/typst.md](specs/typst.md) §Quotes. **Pending:** respelling quote glyphs
 *inside* a poisoned call's content under `--ascii` (they currently hit tier-3 — a context-free
 descend-to-respell pass; see [specs/typst.md](specs/typst.md) §Quotes); *implementing* the
 render-changing
