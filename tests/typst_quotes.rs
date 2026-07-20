@@ -5,10 +5,17 @@
 use canon::{typst::convert, Mode};
 
 fn pretty(src: &str) -> String {
-    convert(src, Mode::Pretty).output
+    convert(src, Mode::Pretty, false).output
 }
 fn ascii(src: &str) -> String {
-    convert(src, Mode::Ascii).output
+    convert(src, Mode::Ascii, false).output
+}
+/// `--fix` (render-changing) composed with each mode.
+fn fix_pretty(src: &str) -> String {
+    convert(src, Mode::Pretty, true).output
+}
+fn fix_ascii(src: &str) -> String {
+    convert(src, Mode::Ascii, true).output
 }
 
 #[test]
@@ -38,7 +45,7 @@ fn existing_ascii_quotes_untouched() {
 
 #[test]
 fn ascii_respells_unsafe_glyphs_never_tier3() {
-    let conv = convert("’tis", Mode::Ascii);
+    let conv = convert("’tis", Mode::Ascii, false);
     assert_eq!(conv.output, "#(sym.quote.r.single)tis");
     assert!(conv.tier3.is_empty(), "respelled quotes must not be tier-3");
     // safe glyphs still straighten under --ascii
@@ -65,7 +72,7 @@ fn ascii_respells_glyphs_inside_poisoned_calls() {
     // call are unreached by the straighten/respell decision. Under --ascii a context-free
     // respell pass still makes them ASCII (exact `#(sym.quote.*)`), so they never
     // atomic-fail as tier-3.
-    let conv = convert("text #box[‘q’] end", Mode::Ascii);
+    let conv = convert("text #box[‘q’] end", Mode::Ascii, false);
     assert_eq!(
         conv.output,
         "text #box[#(sym.quote.l.single)q#(sym.quote.r.single)] end"
@@ -80,7 +87,7 @@ fn ascii_respells_glyphs_inside_poisoned_calls() {
     assert_eq!(pretty("text #box[‘q’] end"), "text #box[‘q’] end");
     // a glyph in a *code string* is data, not content — the Text-scoped pass skips it, so
     // it correctly stays tier-3 (no context-free respelling of string contents).
-    let string_data = convert(r#"#box("’x")"#, Mode::Ascii);
+    let string_data = convert(r#"#box("’x")"#, Mode::Ascii, false);
     assert!(
         !string_data.tier3.is_empty(),
         "string-data glyph has no respelling"
@@ -91,14 +98,14 @@ fn ascii_respells_glyphs_inside_poisoned_calls() {
 fn ascii_respells_glyphs_inside_equations() {
     // The quote walk treats an equation as an opaque object and never descends, so a glyph
     // in a math content block is unreached — the residual pass respells it under --ascii.
-    let conv = convert("$ #text[“x”] $", Mode::Ascii);
+    let conv = convert("$ #text[“x”] $", Mode::Ascii, false);
     assert_eq!(
         conv.output,
         "$ #text[#(sym.quote.l.double)x#(sym.quote.r.double)] $"
     );
     assert!(conv.tier3.is_empty(), "in-equation content glyphs must respell");
     // a glyph in a math *string* is data (`Str`, not `Text`) → no respelling, stays tier-3.
-    let math_string = convert(r#"$"“x”"$"#, Mode::Ascii);
+    let math_string = convert(r#"$"“x”"$"#, Mode::Ascii, false);
     assert!(
         !math_string.tier3.is_empty(),
         "math-string glyph is data, not content"
@@ -191,4 +198,59 @@ fn shorthand_and_escape_use_rendered_char() {
     // last source byte ('}') instead would open `‘` and keep the glyph literal (the render
     // oracle can't tell these apart, since both re-render `’`, so pin the rewrite here).
     assert_eq!(pretty(r"\u{41}’s"), r"\u{41}'s");
+}
+
+#[test]
+fn fix_corrects_misdirected_glyphs() {
+    // --fix corrects the residue --pretty keeps literal, but *only* where the glyph's
+    // direction is impossible in context. An opening glued to content flips to closing —
+    // here the safe leading glyph still straightens, the trailing open is corrected.
+    assert_eq!(fix_pretty("“word“"), "\"word”");
+    // a closing double at a boundary (nothing to close) flips to opening; a legit closing
+    // after content is kept, so the pair renders correctly.
+    assert_eq!(fix_pretty("”word”"), "“word”");
+    // an opening single glued to a letter is a mis-typed apostrophe.
+    assert_eq!(fix_pretty("it‘s"), "it’s");
+}
+
+#[test]
+fn fix_keeps_ambiguous_and_apostrophes() {
+    // a leading apostrophe (closing single) and a quote after a digit (prime-vs-quote) are
+    // defensible as written → kept literal, exactly as --pretty (no render change).
+    assert_eq!(fix_pretty("’tis"), "’tis");
+    assert_eq!(fix_pretty("5’"), "5’");
+    // safe glyphs still straighten under --fix; only the residue changes.
+    assert_eq!(fix_pretty("“ok” ’tis"), "\"ok\" ’tis");
+}
+
+#[test]
+fn fix_keeps_close_that_has_an_open_to_close() {
+    // A closing double after whitespace/bracket is *only* mis-directed when nothing is open.
+    // With an outstanding open double it legitimately closes it, so --fix must not flip it —
+    // adding no correction beyond what --pretty already does (the leading glyph straightens).
+    assert_eq!(fix_pretty("“a ”"), pretty("“a ”"));
+    assert_eq!(fix_pretty("“(”"), pretty("“(”"));
+    assert_eq!(fix_pretty("“ x ”"), pretty("“ x ”"));
+    // a correction that itself opens a double is counted, so a following close is kept:
+    // `”  x  ”` → leading `”`→`“` (opens), trailing `”` closes it (kept literal).
+    assert_eq!(fix_pretty("”  x  ”"), "“  x  ”");
+}
+
+#[test]
+fn fix_composes_with_ascii() {
+    // a correction under --ascii is respelled (total-ASCII preserved), in its fixed direction.
+    let conv = convert("“word“", Mode::Ascii, true);
+    assert_eq!(conv.output, "\"word#(sym.quote.r.double)");
+    assert!(conv.tier3.is_empty(), "a fixed glyph respells, never tier-3");
+    // an ambiguous glyph still respells in its *original* direction (not corrected).
+    assert_eq!(fix_ascii("’tis"), "#(sym.quote.r.single)tis");
+}
+
+#[test]
+fn fix_skips_undecidable_glyphs() {
+    // a #-call may share the quoter stack, so a poisoned paragraph is not confidently
+    // decidable → --fix corrects nothing there (kept literal, as --pretty).
+    assert_eq!(fix_pretty("“word“ #box[x]"), "“word“ #box[x]");
+    // a glyph abutting a ref has an opaque `before` (document-global number) → not corrected.
+    assert_eq!(fix_pretty("see@sec’s"), "see@sec’s");
 }

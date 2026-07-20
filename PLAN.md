@@ -27,8 +27,9 @@ including a PDF oracle. The quote pass models rendered context, poisons `#`-call
 paragraphs, treats a glyph abutting a `@ref` as unsafe, and (under `--ascii`) respells
 every glyph the simulation didn't straighten — full semantics, plus a known narrow gap (an
 existing ASCII quote glued to a ref), in [specs/typst.md](specs/typst.md) §Quotes (commits
-`0160c77`, `e552afb`). **Pending:** the render-changing `--fix` quote pass (semantics:
-[specs/typst.md](specs/typst.md) §Quotes, Decision log #11); latex and julia modules (incl.
+`0160c77`, `e552afb`). The opt-in **`--fix`** pass (render-*changing*) then corrects the
+residue's direction-impossible glyphs and keeps the ambiguous ones literal — spec
+[specs/typst.md](specs/typst.md) §Quotes. **Pending:** latex and julia modules (incl.
 julia tier-2/3); latex/julia map generation; and the migration (ast-grep removal, nvim
 repoint, install/completion).
 

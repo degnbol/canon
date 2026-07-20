@@ -21,9 +21,9 @@ rendered output, which is what licenses running it automatically (on-save, pre-c
 safe), merely permitted to emit a render-*changing* correct glyph on the unsafe residue
 (e.g. fixing a mis-directed `“word“`) — not a simpler blind straighten. Off by default; the
 only part of canon that isn't behaviour-preserving. Composes with mode and output. See
-[typst.md](typst.md). **Planned, not yet built** — `main.rs` wires
-`--ascii`/`-w`/`--stdin-filepath` (`--pretty` is the default, unflagged); see
-[PLAN.md](../PLAN.md) Status.
+[typst.md](typst.md) §Quotes for the exact correction rule (only direction-impossible glyphs;
+apostrophe/prime/object/ref residue stays literal). `main.rs` wires `--fix` alongside
+`--ascii`/`-w`/`--stdin-filepath` (`--pretty` is the default, unflagged).
 
 ## Output axis
 

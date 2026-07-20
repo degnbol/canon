@@ -1,10 +1,10 @@
 use canon::{typst::convert, Mode, Tier3Kind};
 
 fn pretty(src: &str) -> String {
-    convert(src, Mode::Pretty).output
+    convert(src, Mode::Pretty, false).output
 }
 fn ascii(src: &str) -> String {
-    convert(src, Mode::Ascii).output
+    convert(src, Mode::Ascii, false).output
 }
 
 #[test]
@@ -74,23 +74,23 @@ fn round_trip() {
 #[test]
 fn ascii_is_total_or_error() {
     // multi-glyph run parses as one MathIdent — not converted, but must be reported
-    let multi = convert("$αβ$", Mode::Ascii);
+    let multi = convert("$αβ$", Mode::Ascii, false);
     assert_eq!(multi.output, "$αβ$"); // untouched, since it fails atomically upstream
     assert_eq!(multi.tier3.len(), 1);
     assert!(matches!(multi.tier3[0].kind, Tier3Kind::NotImplemented));
 
     // a non-ASCII glyph in prose has no output-preserving ASCII form
-    let prose = convert("café", Mode::Ascii);
+    let prose = convert("café", Mode::Ascii, false);
     assert_eq!(prose.tier3.len(), 1);
     assert!(matches!(prose.tier3[0].kind, Tier3Kind::Irreducible));
 
     // a fully-convertible file yields no tier-3 sites
-    assert!(convert("$α$ and $→$", Mode::Ascii).tier3.is_empty());
+    assert!(convert("$α$ and $→$", Mode::Ascii, false).tier3.is_empty());
 
     // a named glyph inside a math string is *data* (no `#sym.quote.*`/ASCII-name form),
     // so it is Irreducible — not NotImplemented, despite carrying a reverse-map name
     for src in ["$\"≤\"$", "$\"“\"$"] {
-        let s = convert(src, Mode::Ascii);
+        let s = convert(src, Mode::Ascii, false);
         assert_eq!(s.tier3.len(), 1, "{src}");
         assert!(matches!(s.tier3[0].kind, Tier3Kind::Irreducible), "{src}");
     }

@@ -3,7 +3,7 @@
 use canon::{typst::convert, Mode, Tier3Kind};
 
 fn pretty(src: &str) -> String {
-    convert(src, Mode::Pretty).output
+    convert(src, Mode::Pretty, false).output
 }
 
 #[test]
@@ -64,10 +64,10 @@ fn nested_content_is_in_scope() {
 
 #[test]
 fn irreducible_dash_is_tier3b_under_ascii() {
-    let conv = convert("a–—b", Mode::Ascii);
+    let conv = convert("a–—b", Mode::Ascii, false);
     assert_eq!(conv.output, "a–—b"); // untouched — fails atomically upstream
     assert_eq!(conv.tier3.len(), 1);
     assert!(matches!(conv.tier3[0].kind, Tier3Kind::Irreducible));
     // a reducible run leaves no residual
-    assert!(convert("a——b", Mode::Ascii).tier3.is_empty());
+    assert!(convert("a——b", Mode::Ascii, false).tier3.is_empty());
 }

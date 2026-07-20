@@ -45,10 +45,11 @@ pub struct Conversion {
     pub tier3: Vec<Tier3>,
 }
 
-/// Dispatch by file extension. `None` for an unknown extension.
-pub fn convert(src: &str, path: &Path, mode: Mode) -> Option<Conversion> {
+/// Dispatch by file extension. `None` for an unknown extension. `fix` is the render-changing
+/// quote opt-in (`--fix`); it composes with `mode`.
+pub fn convert(src: &str, path: &Path, mode: Mode, fix: bool) -> Option<Conversion> {
     match path.extension().and_then(|e| e.to_str()) {
-        Some("typ") => Some(typst::convert(src, mode)),
+        Some("typ") => Some(typst::convert(src, mode, fix)),
         _ => None,
     }
 }

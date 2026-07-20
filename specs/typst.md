@@ -168,13 +168,21 @@ is reliable; every #7615 trigger comes out unsafe.
     math string (`$"“"$`, `$"≤"$`) reports irreducible, not the misleading "not yet built":
     the 3a/3b split is `in_math && named && !in_string`, since a `quote.*`/symbol name in a
     `Str` is data with no rewrite, unlike the same name in math content (`αβ`, a real 3a).
-- `--fix` (opt-in, render-**changing**; *planned, not yet built*; see [cli.md](cli.md)): the *same* simulation and
+- `--fix` (opt-in, render-**changing**; see [cli.md](cli.md)): the *same* simulation and
   safe-straighten step as above, merely permitted to change the render on the unsafe residue —
-  **not** a simpler blind straighten. Safe → `"`/`'`. Unsafe / wrong-direction → the explicit
-  *correct* glyph: a word wrapped in two *opening* quotes `“word“` has its trailing glyph
-  corrected to a closing `”`, and a leading apostrophe emits `’` directly (blind-straightening
-  it to `'` would render `’tis`→`‘tis` and corrupt the stack). Render is corrected *and* stable
-  against typst#7615. Never a default.
+  **not** a simpler blind straighten. Safe → `"`/`'`. On the residue it corrects **only** a
+  glyph whose *direction is impossible in its rendered context* (a confident mistake): an
+  opening glued to content flips to closing (`“word“`→`“word”`, `it‘s`→`it’s`), and a closing
+  double at a boundary *with no open double outstanding* — nothing to close — flips to opening
+  (`”word”`'s leading `”`→`“`; a legitimate close like `“a ”` or `“(”`, which does have an open
+  to close, is kept). Every
+  other residue glyph is **kept literal, exactly as `--pretty`**, because its spelling is
+  defensible: a closing single is always an apostrophe (`’tis`, `don’t`), a quote after a digit
+  is a prime/quote ambiguity (`5’`), and a glyph after an object, abutting a ref/link, or
+  anywhere in a poisoned `#`-call paragraph is not locally decidable. A correction is spelled as
+  the literal glyph (`--pretty`) or its `#(sym.quote.*)` respell (`--ascii`, preserving total
+  ASCII). Render is corrected *and* stable against typst#7615 — a literal glyph never re-enters
+  smartquote. Never a default.
 
 ## Testing (oracle: PDF text extraction — **not** HTML export, which typst declares unstable)
 

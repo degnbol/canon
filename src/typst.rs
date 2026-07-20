@@ -10,7 +10,11 @@ use typst_syntax::{ast, parse, LinkedNode, SyntaxKind};
 /// scope, dash/ellipsis glyph→ASCII, both modes), and quotes (text scope, glyph→`"`/`'`
 /// where a `SmartQuoter` simulation proves it re-renders identically). Under `--ascii` a
 /// final pass respells every quote glyph the simulation left non-ASCII.
-pub fn convert(src: &str, mode: Mode) -> Conversion {
+///
+/// `fix` is the render-*changing* quote opt-in (`--fix`): it composes with `mode` and only
+/// affects the quote residue — glyphs the simulation couldn't safely straighten are, where
+/// their direction is a confident mistake, corrected to the right glyph (see `confident_fix`).
+pub fn convert(src: &str, mode: Mode, fix: bool) -> Conversion {
     let root = parse(src);
     let node = LinkedNode::new(&root);
     let mut edits = Vec::new();
@@ -18,7 +22,7 @@ pub fn convert(src: &str, mode: Mode) -> Conversion {
     let mut strings = Vec::new();
     symbols(&node, src, false, mode, &mut edits, &mut equations, &mut strings);
     punct(&node, src, &mut edits);
-    quotes(&node, src, &mut edits);
+    quotes(&node, src, mode, fix, &mut edits);
     // --ascii is total-or-error: respell every quote glyph the simulation didn't straighten,
     // then flag whatever non-ASCII remains as tier-3. --pretty carries no such obligation
     // and keeps unsafe/unreached glyphs literal.
@@ -245,12 +249,18 @@ struct QToken {
 /// `SmartQuoter` simulation proves the ASCII re-renders the exact same glyph with no
 /// downstream corruption (typst#7615). Every other glyph is kept literal — the
 /// deterministic #7615 workaround under `--pretty`; under `--ascii` these are made ASCII by
-/// `respell_remaining_quotes`, not here. Mode-agnostic: this is pure simulation, so it needs
-/// no mode. Existing ASCII quotes are never rewritten.
-fn quotes(node: &LinkedNode, src: &str, edits: &mut Vec<Edit>) {
+/// `respell_remaining_quotes`, not here. Existing ASCII quotes are never rewritten.
+///
+/// The safe-straighten decision is pure simulation (mode-agnostic). `mode`/`fix` only shape
+/// the residue: `fix` (`--fix`) corrects confident-mistake glyphs the simulation left
+/// (render-*changing*), and `mode` picks the correction's spelling (literal glyph under
+/// `--pretty`, `#(sym.quote.*)` under `--ascii`).
+fn quotes(node: &LinkedNode, src: &str, mode: Mode, fix: bool, edits: &mut Vec<Edit>) {
     let mut walk = QuoteWalk {
         src,
         edits,
+        mode,
+        fix,
         quoter: SmartQuoter::new(),
         before: None,
         before_opaque: false,
@@ -267,6 +277,10 @@ fn quotes(node: &LinkedNode, src: &str, edits: &mut Vec<Edit>) {
 struct QuoteWalk<'a> {
     src: &'a str,
     edits: &'a mut Vec<Edit>,
+    /// Output mode: picks the spelling of a `--fix` correction (literal glyph vs respell).
+    mode: Mode,
+    /// The render-changing quote opt-in (`--fix`): correct confident-mistake residue glyphs.
+    fix: bool,
     quoter: SmartQuoter,
     before: Option<char>,
     /// Whether `before` came from a ref/link (its rendered last char is document-global).
@@ -277,7 +291,7 @@ struct QuoteWalk<'a> {
     /// (a `FuncCall`, `#let`, `#if`, …). `#footnote[…]` (an object, own paragraph)
     /// and `#emph[…]` (inline, shares the quoter+stack) are indistinguishable
     /// locally, so a paragraph with any call straightens **nothing** — the
-    /// conservative in-fence price. See specs/quote-context-bug.md.
+    /// conservative in-fence price.
     poisoned: bool,
 }
 
@@ -442,26 +456,96 @@ impl QuoteWalk<'_> {
             return;
         }
         // A poisoned paragraph (contains a `#`-call) straightens nothing — the render is
-        // trivially preserved.
-        let safe = if self.poisoned {
+        // trivially preserved. It also fixes nothing under `--fix`: a call may share the
+        // quoter stack, so no residue glyph's direction is confidently decidable.
+        let poisoned = self.poisoned;
+        let safe = if poisoned {
             vec![false; self.para.len()]
         } else {
             decide(&self.para)
         };
+        // Outstanding open *double* quotes in the converted render, walked in order, so
+        // `--fix` treats a boundary-adjacent closing double as mis-directed only when there
+        // is genuinely nothing for it to close. Each token contributes the glyph it *renders*
+        // — its `target`, unless `--fix` corrects it — so a correction that opens a double
+        // (a flipped `”`→`“`) is itself counted for a later close.
+        let mut open_doubles: u32 = 0;
         for (t, &safe) in self.para.iter().zip(&safe) {
-            // Straighten only where the simulation proved it safe. An existing ASCII quote
-            // (no glyph) and an unsafe glyph are both left as-is here; under `--ascii` the
-            // unsafe glyph is respelled by `respell_remaining_quotes`.
-            if t.glyph.is_none() || !safe {
-                continue;
+            let mut rendered = t.target;
+            if t.glyph.is_none() {
+                // An existing ASCII quote is never rewritten.
+            } else if safe {
+                self.edits.push(Edit {
+                    range: t.range.clone(),
+                    replacement: if t.double { "\"" } else { "'" }.to_string(),
+                });
+            } else if self.fix && !poisoned {
+                // Unsafe residue. Under `--fix`, correct a glyph whose direction is a confident
+                // mistake — spelled as the literal glyph (`--pretty`) or its respell (`--ascii`).
+                // Otherwise it is left as-is: `--pretty` keeps it literal, `--ascii` respells it
+                // in the original direction via `respell_remaining_quotes`.
+                if let Some(fixed) = confident_fix(t, open_doubles > 0) {
+                    self.edits.push(Edit {
+                        range: t.range.clone(),
+                        replacement: match self.mode {
+                            Mode::Pretty => fixed.to_string(),
+                            Mode::Ascii => respell(fixed),
+                        },
+                    });
+                    rendered = fixed;
+                }
             }
-            self.edits.push(Edit {
-                range: t.range.clone(),
-                replacement: if t.double { "\"" } else { "'" }.to_string(),
-            });
+            if let Some((true, open)) = glyph_kind(rendered) {
+                open_doubles = if open {
+                    open_doubles + 1
+                } else {
+                    open_doubles.saturating_sub(1)
+                };
+            }
         }
         self.para.clear();
         self.poisoned = false;
+    }
+}
+
+/// The corrected glyph for a residue quote whose direction is typographically impossible in
+/// its rendered context — a confident mistake `--fix` may correct (render-*changing*).
+/// `None` where the source glyph is defensible and must stay literal: a closing single
+/// (always an apostrophe — `’tis`, `don’t`), a quote after a digit (prime-vs-quote ambiguity,
+/// `5’`) or an object (`\u{FFFC}`), and one abutting a ref/link (`opaque`: `before` is
+/// document-global, not locally known). An opening glyph glued to content flips to closing
+/// (`“word“`→`”`, `it‘s`→`’`); a closing double at a boundary with no open double outstanding
+/// — nothing to close — flips to opening (`”word”`'s leading `”`→`“`). `open_double_outstanding`
+/// is whether the converted render has an unclosed open double here: without it a legitimate
+/// close after whitespace/bracket (`“a ”`, `“(”`) would be wrongly flipped.
+fn confident_fix(t: &QToken, open_double_outstanding: bool) -> Option<char> {
+    let (double, open) = glyph_kind(t.glyph?)?;
+    if t.opaque {
+        return None;
+    }
+    if t.before.is_some_and(|c| c.is_numeric() || c == '\u{FFFC}') {
+        return None;
+    }
+    let before = t.before.unwrap_or(' '); // paragraph start reads as a boundary
+    let at_boundary = before.is_whitespace() || matches!(before, '(' | '[' | '{');
+    let illegitimate = if open {
+        !at_boundary // openings belong after a boundary; glued to content → mis-directed
+    } else if double {
+        // a closing double at a boundary with nothing to close → mis-directed
+        at_boundary && !open_double_outstanding
+    } else {
+        false // a closing single is always a legitimate apostrophe
+    };
+    illegitimate.then(|| glyph_for(double, !open))
+}
+
+/// The smart-quote glyph for a `(double, open)` classification — inverse of `glyph_kind`.
+fn glyph_for(double: bool, open: bool) -> char {
+    match (double, open) {
+        (true, true) => '“',
+        (true, false) => '”',
+        (false, true) => '‘',
+        (false, false) => '’',
     }
 }
 

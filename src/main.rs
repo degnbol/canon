@@ -24,6 +24,12 @@ struct Cli {
     #[arg(long, value_name = "FILE")]
     stdin_filepath: Option<PathBuf>,
 
+    /// Permit render-changing quote normalization: correct mis-directed smart quotes
+    /// that no behaviour-preserving rewrite can (typst#7615). Off by default; composes
+    /// with the mode. The only part of canon that is not behaviour-preserving.
+    #[arg(long)]
+    fix: bool,
+
     /// File to canonicalize (omit only with --stdin-filepath).
     file: Option<PathBuf>,
 }
@@ -56,7 +62,7 @@ fn main() -> ExitCode {
         },
     };
 
-    let Some(conv) = convert(&src, &path, mode) else {
+    let Some(conv) = convert(&src, &path, mode, cli.fix) else {
         eprintln!("canon: unsupported file type: {}", path.display());
         return ExitCode::FAILURE;
     };

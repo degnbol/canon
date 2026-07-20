@@ -52,7 +52,7 @@ fn conversions_preserve_rendered_text() {
         return;
     };
     for src in fixtures {
-        let out = convert(src, Mode::Pretty).output;
+        let out = convert(src, Mode::Pretty, false).output;
         assert_ne!(out, src, "fixture should change: {src:?}");
         let before = render(src).expect("render before");
         let after = render(&out).expect("render after");
@@ -73,7 +73,7 @@ fn ascii_reverse_padding_preserves_render() {
         return;
     };
     for src in fixtures {
-        let out = convert(src, Mode::Ascii).output;
+        let out = convert(src, Mode::Ascii, false).output;
         assert_ne!(out, src, "fixture should change: {src:?}");
         let before = render(src).expect("render before");
         let after = render(&out).expect("render after");
@@ -103,7 +103,7 @@ fn quote_conversions_preserve_rendered_text() {
         "Jose\u{301}’s car", // decomposed é (e + U+0301) — the real #7615 trigger
         "(TNT)’s logo",      // apostrophe after `)` mis-resolves to opening
         "“’Tis some visitor,”", // jwodder: leading apostrophe inside a quotation
-        // context modelled from the render, not source spelling (quote-context-bug.md):
+        // context modelled from the render, not source spelling:
         "word#footnote[’tis] here", // FuncCall poisons its paragraph (object, fresh para)
         "text #box[‘q’] end",       // FuncCall content block not descended
         "value `5`’ more",          // inline raw renders as text → numeric `before` (prime)
@@ -121,13 +121,46 @@ fn quote_conversions_preserve_rendered_text() {
     };
     for src in fixtures {
         for mode in [Mode::Pretty, Mode::Ascii] {
-            let out = convert(src, mode).output;
+            let out = convert(src, mode, false).output;
             let before = render(src).expect("render before");
             let after = render(&out).expect("render after");
             assert_eq!(
                 before, after,
                 "render diverged ({mode:?}) for {src:?} -> {out:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn fix_corrects_misdirected_quotes_render() {
+    // --fix is the one render-*changing* pass: it corrects mis-directed glyphs no
+    // behaviour-preserving rewrite can. Assert the corrected output re-renders what a
+    // known-correct spelling does — and that ambiguous apostrophe/prime cases are left
+    // untouched (their render is unchanged). Each `(source, correct)`: `fix(source)` must
+    // render identically to `correct`.
+    let cases = [
+        ("“word“", r#""word""#), // trailing open → close
+        ("”word”", r#""word""#), // leading close → open
+        ("it‘s", "it's"),        // open-single after a letter → apostrophe
+        ("’tis", "’tis"),        // leading apostrophe: kept, render unchanged
+        ("5’", "5’"),            // prime/quote ambiguity: kept
+        // a closing double after whitespace/bracket with an open outstanding legitimately
+        // closes it → kept, render unchanged (regression guard for the false-positive flip)
+        ("“a ”", "“a ”"),
+        ("“(”", "“(”"),
+        ("“He said ‘hi’ ”", "“He said ‘hi’ ”"),
+    ];
+    let Some(_) = render("probe") else {
+        eprintln!("SKIP typst_oracle: `typst`/`pdftotext` not on PATH");
+        return;
+    };
+    for (src, correct) in cases {
+        let want = render(correct).expect("render correct");
+        for mode in [Mode::Pretty, Mode::Ascii] {
+            let out = convert(src, mode, true).output;
+            let after = render(&out).expect("render fix output");
+            assert_eq!(after, want, "fix render diverged ({mode:?}) for {src:?} -> {out:?}");
         }
     }
 }
@@ -143,7 +176,7 @@ fn adjacency_guards_hold_render() {
         return;
     };
     for src in hazards {
-        let out = convert(src, Mode::Pretty).output;
+        let out = convert(src, Mode::Pretty, false).output;
         let before = render(src).expect("render before");
         let after = render(&out).expect("render after");
         assert_eq!(before, after, "render diverged for {src:?} -> {out:?}");
