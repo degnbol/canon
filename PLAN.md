@@ -142,11 +142,18 @@ behaviour-preserving form (currently quotes; typst#7615). Off by default. See
    with no non-editor consumer. See `PLAN-julia-fndef-toggle.md`.
 7. **Default mode `--pretty`; default output preview; write is explicit (`-w`).**
    Safe by default; automated consumers pass flags anyway.
-8. **latex assumes the unicode-math + XeTeX/luaLaTeX compile path.** Forward
-   `\alpha`→α only compiles there (not under pdflatex), and canon can't detect the
-   engine from local syntax. That path is the standing setup here, so canon ships
-   both directions and replaces the `tex/unicode` pandoc workflow; reverse `--ascii`
-   is engine-agnostic. See [specs/latex.md](specs/latex.md).
+8. **latex compile-context assumptions: unicode-math engine, `math-style ≠ literal`,
+   amssymb loaded.** Forward `\alpha`→α only compiles under unicode-math + XeTeX/luaLaTeX
+   (not pdflatex), and is render-preserving under every `math-style` except `literal`
+   (which takes codepoints as-typed, diverging macro from literal). Reverse `--ascii`
+   emits de-facto names, some amssymb-only (`\blacksquare`). canon can't detect any of
+   these from local syntax, so it assumes them — the standing setup here — and does not
+   warn (no-linter non-goal). It ships both directions and replaces the `tex/unicode`
+   pandoc workflow. The user-facing greek macros are *not* in `unicode-math-table.tex`
+   (it names greek by codepoint-explicit `\mup*`/`\mit*`); they are strip-`mup` + the
+   shared confusability deny-list. Reverse names are picked programmatically across
+   latex/typst/julia (de-facto, validated; authoritative fallback). See
+   [specs/latex.md](specs/latex.md), [specs/generator.md](specs/generator.md).
 9. **Deprecation: never *emit* a deprecated name; don't *detect* deprecated input.**
    Forward accepts deprecated input spellings like any other (eval source is
    authoritative — a user who typed `tack.b.double` still gets ⫪; no filter). Reverse

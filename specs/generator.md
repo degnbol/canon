@@ -93,9 +93,65 @@ Do not cite a deprecated symbol as the forward correctness showcase (use `tack.b
 ## latex / julia sources
 
 - **latex:** `unicode-math-table.tex` (texlive:
-  `…/texmf-dist/tex/latex/unicode-math/unicode-math-table.tex`) — the table
-  `unicode-math` itself uses, so `\alpha`↔α matches what xelatex/lualatex render.
-  (Julia's `latex_symbols.jl` is an alternative; the typst codex is *wrong* here.)
+  `…/texmf-dist/tex/latex/unicode-math/unicode-math-table.tex`), the symbol table
+  `unicode-math` declares from. Lines are
+  `\UnicodeMathSymbol{"<hexcp>}{\<name>}{\<class>}{<desc>}`. Two categories:
+  - **Symbols** (relations/operators/arrows/misc): bare user-facing names —
+    `\leq`→≤, `\in`→∈, `\rightarrow`→→. Use directly; drop ASCII-glyph entries
+    (`\mathplus`→+ etc., no readability gain) and the confusability deny-list.
+  - **Greek:** the table names greek by codepoint-explicit macros, **not** the
+    user-facing spelling — `\mupalpha`→U+03B1 (upright), `\mitalpha`→U+1D6FC (italic);
+    **there is no bare `\alpha` in the table** (it is an l3-defined alias to
+    `\mit<name>`). Derive the user macros by stripping `mup` from the 56 `\mup<name>`
+    entries (all greek, U+0370–03FF — verified, zero Latin), each → its **BMP upright**
+    codepoint. Every greek user macro is defined (`\Alpha`/`\Omicron`/`\omicron`
+    included, via l3 loops — `grep` of the `.sty` misses them; `\ifdefined` confirms),
+    so there are **no definedness exceptions** — the only editorial layer is the
+    confusability deny-list. Do **not** derive from the `\mit*`/math-alphanumeric
+    (U+1D400–1D7FF) entries; those are never emitted as source.
+
+  Reverse (glyph→name) is chosen **programmatically** from three name sources — no
+  hand-curated per-symbol table:
+  - **de-facto** — names `latex_symbols.jl` (Julia REPL) gives for the glyph. Julia
+    adopted LaTeX's lexicon, so these are the common latex/julia spellings (`\circ`,
+    `\simeq`, `\bullet`, `\blacksquare`). It also contains a few Julia-only names.
+  - **authoritative** — the table's field-2 primary; always a valid unicode-math command
+    but often a STIX-internal name no one types (`\vysmwhtcircle`, `\sime`,
+    `\mdlgblksquare`).
+  - **typst** — the reverse name from `symbols-typst.json`, used to break ties.
+
+  Candidate set = the de-facto names **defined under the assumed preamble** (unicode-math
+  + amssymb — see latex.md) ∪ the authoritative primary. Pick, in order:
+  1. a candidate **typst also uses** (cross-language agreement) — decides ∅→`\emptyset`
+     (not `\varnothing`), …→`\dots` (not `\ldots`), •→`\bullet`;
+  2. else the **authoritative primary if it is itself a de-facto (user-facing) name** —
+     →→`\rightarrow`, ≤→`\leq`, ≠→`\ne` (long/short is whatever unicode-math designates;
+     we don't normalise it);
+  3. else a **de-facto name** (authoritative is STIX-internal here) — ∘→`\circ`, ■→
+     `\blacksquare`, ≃→`\simeq`;
+  4. else fall back to the **authoritative primary** (nothing else survived) — ⋘→`\lll`,
+     because Julia's `\verymuchless` is undefined and drops out at the filter.
+
+  The definedness filter drops Julia-only names; the typst check is the cross-language
+  tiebreaker; authoritative is the free baseline for the long tail. typst names rarely
+  match a latex name (its descriptive-dotted scheme diverges: `compose`, `tilde.eq`), so
+  step 1 fires only for proper-noun symbols — exactly the cases where all three languages
+  do share a term. **Greek is separate**: its user name is the strip-`mup` alias
+  (α→`\alpha`, cross-language by construction), never the `\mup*`/`\mit*` character-macro.
+
+  Forward (name→glyph) accepts the primary **and** its aliases, so `\to`, `\circ`, `\le`
+  all canonicalize. The table's description carries some `/`-aliases but misses many
+  (`\circ` is absent), so derive the full alias set by lualatex introspection (resolve
+  each candidate macro to its character + primary) or seed from `latex_symbols.jl`.
+
+- **Confusability deny-list (shared with typst `DENY_FWD`):** the same visual-twin set
+  applies to latex greek — skip forward `Alpha`→Α, `omicron`→ο, and the greek ASCII-twin
+  capitals; keep the distinctive letters. This is where "omicron" is excluded — a
+  deny-list entry, not a special-cased alias.
+
+  `latex_symbols.jl` (used above as a forward-alias seed) agrees with unicode-math on
+  codepoints, greek variants included — verified; the "codex is wrong" hazard is a
+  *typst* problem, not Julia's.
 - **julia:** operator equivalences (`≤`↔`<=`, `≥`↔`>=`, `≠`↔`!=`, `∈`↔`in`,
   `≡`↔`===`, …) — a small curated set; only operators with a clean ASCII **token**
   are tier-1. See [julia.md](julia.md) for tier-2/3 handling.
