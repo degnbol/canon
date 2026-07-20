@@ -86,6 +86,14 @@ fn ascii_is_total_or_error() {
 
     // a fully-convertible file yields no tier-3 sites
     assert!(convert("$α$ and $→$", Mode::Ascii).tier3.is_empty());
+
+    // a named glyph inside a math string is *data* (no `#sym.quote.*`/ASCII-name form),
+    // so it is Irreducible — not NotImplemented, despite carrying a reverse-map name
+    for src in ["$\"≤\"$", "$\"“\"$"] {
+        let s = convert(src, Mode::Ascii);
+        assert_eq!(s.tier3.len(), 1, "{src}");
+        assert!(matches!(s.tier3[0].kind, Tier3Kind::Irreducible), "{src}");
+    }
 }
 
 #[test]

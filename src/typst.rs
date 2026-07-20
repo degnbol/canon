@@ -15,7 +15,8 @@ pub fn convert(src: &str, mode: Mode) -> Conversion {
     let node = LinkedNode::new(&root);
     let mut edits = Vec::new();
     let mut equations = Vec::new();
-    symbols(&node, src, false, mode, &mut edits, &mut equations);
+    let mut strings = Vec::new();
+    symbols(&node, src, false, mode, &mut edits, &mut equations, &mut strings);
     punct(&node, src, &mut edits);
     quotes(&node, src, &mut edits);
     // --ascii is total-or-error: respell every quote glyph the simulation didn't straighten,
@@ -24,7 +25,7 @@ pub fn convert(src: &str, mode: Mode) -> Conversion {
     let tier3 = match mode {
         Mode::Ascii => {
             respell_remaining_quotes(&node, src, &mut edits);
-            residuals(src, &edits, &equations)
+            residuals(src, &edits, &equations, &strings)
         }
         Mode::Pretty => Vec::new(),
     };
@@ -35,7 +36,8 @@ pub fn convert(src: &str, mode: Mode) -> Conversion {
 }
 
 /// Walk the tree, rewriting name↔glyph only within `Equation` (math) scope, and
-/// recording equation ranges so `residuals` can classify leftover non-ASCII by scope.
+/// recording equation and string ranges so `residuals` can classify leftover non-ASCII
+/// by scope (a glyph in a `Str` is data, never a not-yet-built rewrite).
 fn symbols(
     node: &LinkedNode,
     src: &str,
@@ -43,9 +45,13 @@ fn symbols(
     mode: Mode,
     edits: &mut Vec<Edit>,
     equations: &mut Vec<Range<usize>>,
+    strings: &mut Vec<Range<usize>>,
 ) {
     if node.kind() == SyntaxKind::Equation {
         equations.push(node.range());
+    }
+    if node.kind() == SyntaxKind::Str {
+        strings.push(node.range());
     }
     let in_math = in_math || node.kind() == SyntaxKind::Equation;
     if in_math {
@@ -98,7 +104,7 @@ fn symbols(
         }
     }
     for child in node.children() {
-        symbols(&child, src, in_math, mode, edits, equations);
+        symbols(&child, src, in_math, mode, edits, equations, strings);
     }
 }
 
@@ -541,20 +547,29 @@ fn respell(g: char) -> String {
 
 /// Collect every maximal run of non-ASCII the sweep left unconverted as a tier-3 site
 /// — the catch-all that makes `--ascii` total-or-error rather than best-effort. A run
-/// inside math whose glyphs all have canonical names is a rewrite not yet built
-/// (NotImplemented, e.g. `αβ` as one `MathIdent`); a prose glyph or a nameless glyph
-/// has no output-preserving ASCII form (Irreducible).
-fn residuals(src: &str, edits: &[Edit], equations: &[Range<usize>]) -> Vec<Tier3> {
+/// inside math *content* whose glyphs all have canonical names is a rewrite not yet built
+/// (NotImplemented, e.g. `αβ` as one `MathIdent`); a prose glyph, a nameless glyph, or any
+/// glyph inside a `Str` has no output-preserving ASCII form (Irreducible). The `Str` case
+/// is why `named` alone can't decide reducibility: a quote glyph carries a `quote.*` name
+/// but as string *data* (e.g. `$"“"$`) it has no `#sym.quote.*` form — string scope, not
+/// the name, settles it.
+fn residuals(
+    src: &str,
+    edits: &[Edit],
+    equations: &[Range<usize>],
+    strings: &[Range<usize>],
+) -> Vec<Tier3> {
     let covered = |pos: usize| edits.iter().any(|e| e.range.contains(&pos));
     let mut sites = Vec::new();
     let mut run: Option<(usize, String)> = None;
     let mut flush = |run: &mut Option<(usize, String)>| {
         if let Some((start, text)) = run.take() {
+            let in_string = strings.iter().any(|r| r.contains(&start));
             let in_math = equations.iter().any(|r| r.contains(&start));
             let named = text
                 .chars()
                 .all(|c| map().reverse.contains_key(&c.to_string()));
-            let kind = if in_math && named {
+            let kind = if in_math && named && !in_string {
                 Tier3Kind::NotImplemented
             } else {
                 Tier3Kind::Irreducible

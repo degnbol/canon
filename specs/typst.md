@@ -164,11 +164,10 @@ is reliable; every #7615 trigger comes out unsafe.
     by the walk). Attach to a following letter via `#(sym.quote.r.single)` or a `;` terminator
     — a bare `#sym… x` inserts a space; `\u{XXXX}` is last resort. Only a glyph in a code
     string (`Str`) is out of reach — it is *data*, not content, so it has no such form and
-    correctly stays tier-3. **Caveat:** `residuals` currently mislabels such a math-string
-    glyph **3a NotImplemented** rather than **3b Irreducible** — it keys the split on
-    `in_math && named`, and quote glyphs carry reverse-map names, so an in-math glyph with no
-    real rewrite reads as "not yet built". Harmless (both atomic-fail) but the message
-    misleads; a proper fix tests reducibility directly, not via the `named` proxy.
+    stays tier-3 **3b Irreducible**. `residuals` classifies by scope, so a named glyph in a
+    math string (`$"“"$`, `$"≤"$`) reports irreducible, not the misleading "not yet built":
+    the 3a/3b split is `in_math && named && !in_string`, since a `quote.*`/symbol name in a
+    `Str` is data with no rewrite, unlike the same name in math content (`αβ`, a real 3a).
 - `--fix` (opt-in, render-**changing**; *planned, not yet built*; see [cli.md](cli.md)): the *same* simulation and
   safe-straighten step as above, merely permitted to change the render on the unsafe residue —
   **not** a simpler blind straighten. Safe → `"`/`'`. Unsafe / wrong-direction → the explicit
