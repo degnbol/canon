@@ -1,8 +1,5 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.11"
-# ///
-r"""Generate the latex symbol map (symbols-latex.json) that `canon` embeds.
+#!/usr/bin/env python3
+r"""Generate the latex symbol map (symbols_latex.json) that `canon` embeds.
 
 Forward (name→glyph) and reverse (glyph→canonical name) for math-mode symbols and
 greek, derived from three authoritative sources (see specs/generator.md):
@@ -19,7 +16,7 @@ Reverse names are chosen programmatically (no per-symbol table): a candidate nam
 must be *defined* under the assumed preamble (unicode-math + amssymb), checked in one
 `lualatex` batch run — this is what drops Julia-only names (`\verymuchless`).
 
-Run with no args to regenerate `symbols-latex.json` (needs `kpsewhich`, `julia`,
+Run with no args to regenerate `symbols_latex.json` (needs `kpsewhich`, `julia`,
 `lualatex` on PATH); run with `test` to self-check the pure logic offline.
 """
 import json
@@ -29,10 +26,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).parent
-sys.path.insert(0, str(HERE))
-from symbols_typst import DENY_FWD  # shared glyph set; resolved via sys.path above  # pyright: ignore[reportMissingImports]
+from confusables import DENY_FWD
 
+HERE = Path(__file__).parent
 OUT = HERE / "symbols_latex.json"
 
 # Symbol classes whose primary name is a user-facing command. Excludes `mathalpha`
@@ -102,8 +98,10 @@ def defined(names):
     r"""Return the subset of `names` (bare command words) defined under the assumed
     preamble (unicode-math + amssymb). Checked with one `lualatex` run: the greek
     l3 loops define `\Alpha`/`\omicron` only inside the document body, so the checks
-    must run after `\begin{document}`, not in the preamble."""
-    names = sorted(set(names))
+    must run after `\begin{document}`, not in the preamble. Only all-letter command
+    words are probed — a name with `{`/`}` would derail the single batch — and those
+    are the only shape our symbol maps emit anyway."""
+    names = sorted(n for n in set(names) if LETTERS.match(n))
     with tempfile.TemporaryDirectory() as d:
         tex = Path(d) / "chk.tex"
         checks = "\n".join(rf"\chk{{\{n}}}{{{n}}}" for n in names)
@@ -129,10 +127,9 @@ def pick_reverse(glyph, defacto, primary, typst_name, table_names):
     primary: its unicode-math authoritative primary, or None. typst_name: typst's
     reverse name for the glyph, or None. table_names: every command in the table
     (any class), for a deterministic de-facto tie-break. Returns None if nameless."""
-    all_defacto = set(defacto) | ({primary} if primary in defacto else set())
     if typst_name in defacto:                       # 1. cross-language agreement
         return typst_name
-    if primary and primary in all_defacto:          # 2. primary is itself user-facing
+    if primary and primary in defacto:              # 2. primary is itself user-facing
         return primary
     if defacto:                                     # 3. primary is STIX-internal
         return min(defacto, key=lambda n: (n not in table_names, len(n), n))
@@ -186,7 +183,7 @@ def generate():
     ).stdout.strip()
     rows = list(parse_table(Path(table).read_text()))
     julia = julia_symbols()
-    typst_reverse = json.loads((HERE / "symbols-typst.json").read_text())["reverse"]
+    typst_reverse = json.loads((HERE / "symbols_typst.json").read_text())["reverse"]
 
     candidates = set(julia) | {n for _cp, n, _c in rows} | set(greek_users(rows))
     live = defined(candidates)

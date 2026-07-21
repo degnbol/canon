@@ -1,7 +1,4 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.11"
-# ///
+#!/usr/bin/env python3
 """Generate the typst symbol map that `canon` embeds.
 
 Introspects the running `typst` binary for the `#sym.*` lexicon (name↔glyph) and
@@ -21,27 +18,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-OUT = Path(__file__).parent / "symbols_typst.json"
+from confusables import DENY_FWD
 
-# --- Forward deny-list -------------------------------------------------------
-# Codepoints confusable with a printable-ASCII char (Unicode confusables.txt ∩
-# ASCII): forward converting them is churn or ambiguity, not readability. This is
-# the NET deny set (basis minus keep-list) hard-coded at design time — confusables
-# .txt is NOT a build dependency. Keep-list (confusable but kept, so NOT below):
-# lowercase greek alpha iota rho sigma upsilon nu gamma, and times (×) — all
-# distinct in a real math font and heavily used.
-DENY_FWD = set(
-    "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ"  # greek ASCII-twin capitals -> A B E Z H I K M N O P T Y X
-    "ο"               # lowercase omicron -> o
-    "−"          # minus -> -
-    "‒–—"  # figure/en/em dash -> -
-    "∼"          # tilde ∼ -> ~
-    "∗"          # ast ∗ -> *
-    "∕⁄"    # division/fraction slash -> /
-    "∖"          # setminus ∖ -> \
-    "′"          # prime ′ -> '  (typst renders math ' as prime)
-    "∶"          # ratio ∶ -> :
-)
+OUT = Path(__file__).parent / "symbols_typst.json"
 
 # --- Reverse dedup -----------------------------------------------------------
 # When several names map to one glyph, a demoted name loses to any non-demoted
