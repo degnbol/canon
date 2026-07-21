@@ -10,12 +10,12 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
-    /// Semantic glyphs as unicode, punctuation ASCII. The default mode; the flag
-    /// exists so it can override an earlier `--ascii` (last mode flag wins).
+    /// Semantic glyphs as unicode, punctuation ASCII. The default mode.
+    /// This explicit flag exists so it can override an `--ascii` (last mode flag wins).
     #[arg(long, overrides_with = "ascii")]
     pretty: bool,
 
-    /// Everything ASCII (symbol names, ASCII punctuation); total-or-error.
+    /// Everything ASCII (symbol names, ASCII punctuation). Total-or-error.
     #[arg(long, overrides_with = "pretty")]
     ascii: bool,
 
@@ -23,13 +23,13 @@ struct Cli {
     #[arg(short = 'w', long)]
     write: bool,
 
-    /// Read source from stdin, write result to stdout; the path is used for
+    /// Read source from stdin, write result to stdout. The path is used for
     /// language detection only (mirrors prettier/ruff).
     #[arg(long, value_name = "FILE")]
     stdin_filepath: Option<PathBuf>,
 
     /// Permit render-changing quote normalization: correct mis-directed smart quotes
-    /// that no behaviour-preserving rewrite can (typst#7615). Off by default; composes
+    /// that no behaviour-preserving rewrite can (typst#7615). Off by default. Composes
     /// with the mode. The only part of canon that is not behaviour-preserving.
     #[arg(long)]
     fix: bool,
