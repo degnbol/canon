@@ -3,9 +3,11 @@
 Symbol name↔glyph inside math only — the direct analogue of typst's symbol sweep.
 **Retires the pandoc-filter approach** in `config/nvim/tex/unicode/`.
 
-Engine: tree-sitter-latex crate. (No authoritative `latex-syntax` crate exists;
-tree-sitter is the pragmatic parser. LaTeX needs *no* punctuation module — source
-`--`/quotes don't auto-render to typographic glyphs the way typst's do, so punctuation
+Engine: the `codebook-tree-sitter-latex` crate. (No authoritative `latex-syntax` crate
+exists; tree-sitter is the pragmatic parser. The canonical `tree-sitter-latex` 0.1.0 crate
+fails to link — its `build.rs` omits the external scanner, so `tree_sitter_latex_external_scanner_*`
+are undefined at link time — hence the `codebook-*` fork. LaTeX needs *no* punctuation module —
+source `--`/quotes don't auto-render to typographic glyphs the way typst's do, so punctuation
 is not a concern here.)
 
 ## Conversion
@@ -44,18 +46,28 @@ syntax, both resolved:
 > non-goal; a preamble scan would be fragile (`\RequirePackage`, class-loaded,
 > `mathtools`) anyway.
 
-- Scope: `command_name` tokens (forward) and literal math glyphs (reverse) inside
-  `inline_formula` / `displayed_equation` / `math_environment`. Preamble and prose
-  `\alpha` untouched. Verify these node kinds against the pinned `tree-sitter-latex`
-  crate before relying on them.
-- Reverse padding: a bare `\alpha` abutting a following identifier char fuses into an
-  undefined `\alphax`, so pad it (`αx`→`\alpha x`) — the same neighbour-fusion guard as
-  the typst reverse sweep.
+- Scope (verified against `codebook-tree-sitter-latex` 0.6.1): forward matches whole
+  `command_name` tokens — which **carry their backslash** (`\alpha`), so map keys do too;
+  reverse scans literal glyphs, which the grammar groups into a single `word` leaf (`α≤β`
+  is one `word`), so the reverse pass walks a `word` char-by-char. Both only inside
+  `inline_formula` / `displayed_equation` / `math_environment`; preamble and prose `\alpha`
+  untouched.
+- Reverse padding: a control word's backslash self-delimits it from the left, so a
+  preceding char never fuses; a *following* ASCII letter does (`\alphax` is one undefined
+  command), so pad a trailing space (`αx`→`\alpha x`) — invisible in math layout
+  (render-oracle-verified). A following glyph also becomes a `\name` whose backslash breaks
+  the run, and a digit/symbol ends the control word cleanly, so neither pads.
+- Text islands: `\text{…}` (grammar node `text_mode`) and text-escaping commands
+  (`\mbox`, `\textrm`, `\emph`, …) typeset their argument in *text* mode even inside math,
+  so a glyph there is prose, not a symbol — the sweep drops back out of math scope for
+  their subtree (a nested `$…$` re-enters). Math-alphabet (`\mathrm`, `\mathbf`) and
+  structural (`\frac`) commands keep math mode and their arguments still convert
+  (render-identical — verified).
 - Data source, greek derivation, deny-list, reverse policy: `unicode-math-table.tex` via
   the generator — see [generator.md](generator.md).
 
-Surgical by construction: only `command_name` tokens inside math nodes change — no
-preamble loss, no whitespace/delimiter changes. This is why whole-buffer is safe
+Surgical by construction: only `command_name` tokens and literal glyphs inside math scope
+(minus text islands, above) change — no preamble loss, no whitespace/delimiter changes. This is why whole-buffer is safe
 here, unlike the pandoc filter (which discarded the preamble, forcing the old
 per-env-selection workflow).
 

@@ -3,8 +3,8 @@
 ## Directory layout
 
 - **`config/canon/`** (new) — the Rust crate + generator + completion + install.
-  `PLAN.md`, `specs/`, `Cargo.toml`, `src/`, `rules.py` (generator), generated map
-  data (checked in), `_canon` (zsh completion), `install.sh`.
+  `PLAN.md`, `specs/`, `Cargo.toml`, `src/`, `data/` (generator scripts + checked-in
+  maps), `_canon` (zsh completion), `install.sh`.
 - **`config/ast-grep/`** (**kept**) — trimmed to just the ast-grep *binary* install +
   native `_ast-grep` completion regeneration. ast-grep the tool stays installed for
   ad-hoc use; it is no longer a dependency of `canon`. It currently has no config of

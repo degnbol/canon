@@ -1,15 +1,17 @@
 # spec: symbol-map generator
 
 Generates the per-language symbol maps `canon` embeds. **Manual regen**, output
-checked in. Ported from the old `rules.py`: keep its opinion tables and (for typst)
-switch the data source to authoritative introspection; **replace YAML emission with a
-single map**.
+checked in. One generator script per language (`data/symbols_<lang>.json.py`), each
+deriving from that language's authoritative source and emitting a single JSON map (not
+YAML rules). The shared visual-confusability deny-list lives in `data/confusables.py`,
+imported by both.
 
 ## Principle
 
 Glyph data is *mechanical* and each language has an authoritative source — derive it,
-don't hand-maintain it. The only hand-maintained content is two **editorial
-opinions** (typst): visual-confusability and reverse canonical-name choice.
+don't hand-maintain it. The only hand-maintained content is two **editorial opinions**:
+visual-confusability (shared, `data/confusables.py`) and the typst reverse
+canonical-name choice.
 
 ## Output & embedding
 
@@ -17,13 +19,13 @@ opinions** (typst): visual-confusability and reverse canonical-name choice.
   `include_str!` (or a generated `.rs`).
 - **Not** a `build.rs` that shells out to `typst` — that would make `typst` a hard
   dependency of every `cargo build`. Generation is a separate, deliberate step whose
-  output is committed (as `rules/*.yml` were).
+  output is committed.
 - Generator stays **Python** for now (least churn; reuses existing logic). A Rust
   `xtask` is a someday one-language nicety, not now.
 
 ## typst data source (two `typst eval` introspections — verified against typst 0.15.0, 2026-07-15)
 
-Replaces the codex-text fetch + `parse()` + `decode()` entirely. `dictionary(sym)`
+Two `typst eval` introspections drive the typst map. `dictionary(sym)`
 has **299 entries, of which 2 are modules** (`control`, `gender`), not symbols. Both
 calls **must** `filter(p => type(p.at(1)) == symbol)` first — otherwise the Defaults
 call *aborts* (`str()` on a module is a hard error) and the Variants call emits junk
@@ -47,11 +49,9 @@ call *aborts* (`str()` on a module is a hard error) and the Variants call emits 
   known case.)
 - **Residual decode:** `repr` escapes combining marks *and variation selectors* as
   `\u{XXXX}`: `dot.triple`→`\u{20db}` (combining mark — decode and keep) but
-  `zero`→`0\u{fe0e}` (variation selector U+FE00–FE0F). The old `decode()`
-  deliberately **dropped** VS so reverse rules match a bare glyph node; a naive
-  `\u{}`→`chr` decoder would instead *embed* them (forward `zero`→`0␣VS`), diverging
-  from the old output and breaking reverse matching. So decode `\u{}` **but strip
-  U+FE00–FE0F**. Drop `\vs{}` and the rest of the old `decode()`.
+  `zero`→`0\u{fe0e}` (variation selector U+FE00–FE0F). Decode `\u{}` **but strip
+  U+FE00–FE0F**: embedding the VS (forward `zero`→`0␣VS`) would stop the forward glyph
+  from matching the bare glyph node on reverse.
 
 **Value-less parents fall out for free:** bare `dot`→⋅, `arrow`→→, `dots`→…,
 `tack`→⊢ are just names Typst resolves; no special path. (`ast`/`dash`/`tilde` denied
@@ -59,18 +59,15 @@ by the confusability list; nested `tack.bb`→⫪ resolved by Typst, not a heuri
 "~73 additions" figure comes from the old codex generator — re-confirm against the
 regenerated map diff.)
 
-Dead code to drop from the old generator: `SYM_URL`/`urllib` fetch, codex `parse()`,
-most of `decode()`, any default-resolution logic, value-less-parent special-casing.
-
-**Deprecation is NOT dead code — and the eval source cannot see it.** typst 0.15.0
+**Deprecation — the eval source cannot see it.** typst 0.15.0
 still deprecates spellings (`tack.b.double` warns "use `tack.bb`"), but
 `dictionary(sym)` exposes deprecated and current modifiers **identically** — both
 `("b.double","⫪")` and `("bb","⫪")` appear in `sym.tack`'s repr with no flag.
 
 **Policy — never *emit* a deprecated name, but don't add code to *detect* them:**
 - **Forward** accepts deprecated input spellings like any other — no filter; the eval
-  source is authoritative (a user who typed `tack.b.double` still gets ⫪). The old
-  `@deprecated`/`if not e[2]` filter stays dropped.
+  source is authoritative (a user who typed `tack.b.double` still gets ⫪) — no
+  deprecation filter.
 - **Reverse** must not produce a deprecated name, handled by the *existing*
   `pick`(fewest-dots)/`DEMOTE` machinery — not a deprecation detector. Fewest-dots
   already prefers `tack.bb` (1 dot) over `tack.b.double` (2); where it wouldn't, add
@@ -107,7 +104,9 @@ Do not cite a deprecated symbol as the forward correctness showcase (use `tack.b
     codepoint. Every greek user macro is defined (`\Alpha`/`\Omicron`/`\omicron`
     included, via l3 loops — `grep` of the `.sty` misses them; `\ifdefined` confirms),
     so there are **no definedness exceptions** — the only editorial layer is the
-    confusability deny-list. Do **not** derive from the `\mit*`/math-alphanumeric
+    confusability deny-list. The l3 loops that define the ASCII-twin capitals run at
+    begin-document, so the batch definedness probe **must place its `\ifdefined` checks
+    inside `\begin{document}`** — in the preamble `\Alpha`/`\omicron` read as undefined. Do **not** derive from the `\mit*`/math-alphanumeric
     (U+1D400–1D7FF) entries; those are never emitted as source.
 
   Reverse (glyph→name) is chosen **programmatically** from three name sources — no
@@ -118,7 +117,7 @@ Do not cite a deprecated symbol as the forward correctness showcase (use `tack.b
   - **authoritative** — the table's field-2 primary; always a valid unicode-math command
     but often a STIX-internal name no one types (`\vysmwhtcircle`, `\sime`,
     `\mdlgblksquare`).
-  - **typst** — the reverse name from `symbols-typst.json`, used to break ties.
+  - **typst** — the reverse name from `symbols_typst.json`, used to break ties.
 
   Candidate set = the de-facto names **defined under the assumed preamble** (unicode-math
   + amssymb — see latex.md) ∪ the authoritative primary. Pick, in order:

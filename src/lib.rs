@@ -1,4 +1,5 @@
 pub mod edit;
+pub mod latex;
 pub mod smartquote;
 pub mod symbols;
 pub mod typst;
@@ -50,6 +51,7 @@ pub struct Conversion {
 pub fn convert(src: &str, path: &Path, mode: Mode, fix: bool) -> Option<Conversion> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("typ") => Some(typst::convert(src, mode, fix)),
+        Some("tex") => Some(latex::convert(src, mode)),
         _ => None,
     }
 }

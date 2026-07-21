@@ -17,21 +17,14 @@ Consolidates and **supersedes** four earlier plans (now deleted):
 `astfix-value-less-parents.md`. The `astfix` ast-grep wrapper is replaced entirely
 (see [specs/migration.md](specs/migration.md)).
 
-**Built:** the generator (`rules.py` → `symbols-typst.json`), the shared crate (CLI
-modes/output, edit-splice, extension dispatch, `--ascii` atomic-fail), the typst
-**symbol** sweep (math scope, both directions), typst **punctuation** for dashes and
-ellipsis (text scope, both modes), and typst **quotes** for `--pretty`/`--ascii` (verbatim
-`SmartQuoter` port in `src/smartquote.rs`, per-paragraph simulation, straighten-where-safe
-with a fixpoint decision, `#(sym.quote.*)` respell under `--ascii`), all with tests
-including a PDF oracle. The quote pass models rendered context, poisons `#`-call
-paragraphs, treats a glyph abutting a `@ref` as unsafe, and (under `--ascii`) respells
-every glyph the simulation didn't straighten — full semantics, plus a known narrow gap (an
-existing ASCII quote glued to a ref), in [specs/typst.md](specs/typst.md) §Quotes (commits
-`0160c77`, `e552afb`). The opt-in **`--fix`** pass (render-*changing*) then corrects the
-residue's direction-impossible glyphs and keeps the ambiguous ones literal — spec
-[specs/typst.md](specs/typst.md) §Quotes. **Pending:** latex and julia modules (incl.
-julia tier-2/3); latex/julia map generation; and the migration (ast-grep removal, nvim
-repoint, install/completion).
+**Built** — each a one-line pointer; the spec holds the detail: the map generator
+([specs/generator.md](specs/generator.md)); the shared crate — CLI modes/output,
+edit-splice, extension dispatch, `--ascii` atomic-fail ([specs/cli.md](specs/cli.md)); the
+**typst** module — symbol sweep (math scope), punctuation (dashes/ellipsis, text scope),
+and quotes across `--pretty`/`--ascii`/`--fix`, all with tests including a PDF oracle
+([specs/typst.md](specs/typst.md)); the **latex** symbol sweep (math scope, both directions,
+render-oracle-verified — [specs/latex.md](specs/latex.md)). **Pending:** julia module (incl.
+tier-2/3) + its map; the migration (ast-grep removal, nvim repoint, install/completion).
 
 **Versions — track current.** Built against typst-syntax **0.15.0** (also the test-oracle
 CLI); not pinned — bump per typst release. Lockstep constraint: the quote predicate is a
@@ -81,7 +74,7 @@ edit-splice by descending byte offset, preview/apply/stdin, tests).
 | ext | module | engine | conversions |
 |-----|--------|--------|-------------|
 | `.typ` | typst | `typst-syntax` 0.15.0 + a verbatim port of typst's `SmartQuoter` (the quote predicate; a standalone state machine, not the layout stack) | symbols (math scope) + punctuation (text scope) |
-| `.tex` | latex | tree-sitter-latex crate | symbols (math scope) |
+| `.tex` | latex | `codebook-tree-sitter-latex` (the canonical `tree-sitter-latex` crate ships an unlinked external scanner) | symbols (math scope) |
 | `.jl` | julia | tree-sitter-julia crate | operators (ASCII↔unicode) |
 
 ast-grep is **deleted as an engine**: the greek/symbol transform it performed was a
