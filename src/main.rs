@@ -10,9 +10,13 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
+    /// Semantic glyphs as unicode, punctuation ASCII. The default mode; the flag
+    /// exists so it can override an earlier `--ascii` (last mode flag wins).
+    #[arg(long, overrides_with = "ascii")]
+    pretty: bool,
+
     /// Everything ASCII (symbol names, ASCII punctuation); total-or-error.
-    /// Default is `--pretty`: semantic glyphs as unicode, punctuation ASCII.
-    #[arg(long)]
+    #[arg(long, overrides_with = "pretty")]
     ascii: bool,
 
     /// Rewrite the file in place. Default is a preview diff (writes nothing).

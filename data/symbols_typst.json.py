@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-OUT = Path(__file__).parent / "symbols-typst.json"
+OUT = Path(__file__).parent / "symbols_typst.json"
 
 # --- Forward deny-list -------------------------------------------------------
 # Codepoints confusable with a printable-ASCII char (Unicode confusables.txt ∩

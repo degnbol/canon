@@ -23,7 +23,8 @@ safe), merely permitted to emit a render-*changing* correct glyph on the unsafe 
 only part of canon that isn't behaviour-preserving. Composes with mode and output. See
 [typst.md](typst.md) §Quotes for the exact correction rule (only direction-impossible glyphs;
 apostrophe/prime/object/ref residue stays literal). `main.rs` wires `--fix` alongside
-`--ascii`/`-w`/`--stdin-filepath` (`--pretty` is the default, unflagged).
+`--ascii`/`-w`/`--stdin-filepath` (`--pretty` is the default; the flag exists only to
+override an earlier `--ascii` — last mode flag wins via clap `overrides_with`).
 
 ## Output axis
 
@@ -77,6 +78,7 @@ canon -w FILE                     # --pretty, in place
 canon --ascii -w FILE             # --ascii, in place (atomic)
 canon --stdin-filepath FILE < b   # stdin→stdout (conform); mode flags apply
 canon --fix -w FILE               # + render-changing quote normalization
+canon --ascii --pretty FILE       # --pretty (last mode flag wins; overrides a wrapper's --ascii)
 ```
 
 Under `--ascii`, a quote glyph reaches tier-3 only as string *data*: any other glyph has an
