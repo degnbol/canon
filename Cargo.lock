@@ -77,6 +77,7 @@ dependencies = [
  "serde_json",
  "similar",
  "tree-sitter",
+ "tree-sitter-julia",
  "typst-syntax",
 ]
 
@@ -558,6 +559,16 @@ dependencies = [
  "regex-syntax",
  "serde_json",
  "streaming-iterator",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-julia"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4144731a178812ee867619b1e98b3b91e54c1652304b26e5ebe3175b701de323"
+dependencies = [
+ "cc",
  "tree-sitter-language",
 ]
 

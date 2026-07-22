@@ -23,8 +23,10 @@ edit-splice, extension dispatch, `--ascii` atomic-fail ([specs/cli.md](specs/cli
 **typst** module — symbol sweep (math scope), punctuation (dashes/ellipsis, text scope),
 and quotes across `--pretty`/`--ascii`/`--fix`, all with tests including a PDF oracle
 ([specs/typst.md](specs/typst.md)); the **latex** symbol sweep (math scope, both directions,
-render-oracle-verified — [specs/latex.md](specs/latex.md)). **Pending:** julia module (incl.
-tier-2/3) + its map; the migration (ast-grep removal, nvim repoint, install/completion).
+render-oracle-verified — [specs/latex.md](specs/latex.md)); the **julia** operator module —
+ASCII↔unicode token swaps + scalar `∉`→`!(a in b)` (tier-2) + broadcast/chaining refusal
+(tier-3), over a curated inline operator set, not a generated map ([specs/julia.md](specs/julia.md)).
+**Pending:** the migration (ast-grep removal, nvim repoint, install/completion).
 
 **Versions — track current.** Built against typst-syntax **0.15.0** (also the test-oracle
 CLI); not pinned — bump per typst release. Lockstep constraint: the quote predicate is a

@@ -1,6 +1,6 @@
 use crate::edit::{splice, Edit};
 use crate::symbols::latex as map;
-use crate::{Conversion, Mode, Tier3, Tier3Kind};
+use crate::{irreducible_residuals, Conversion, Mode};
 use std::ops::Range;
 use tree_sitter::{Node, Parser};
 
@@ -16,8 +16,20 @@ const MATH_ENVS: [&str; 3] = ["inline_formula", "displayed_equation", "math_envi
 /// keep math mode and are deliberately absent — conversion inside them is render-identical
 /// (verified by pixel-comparison), so their arguments must still convert.
 const TEXT_ESCAPES: [&str; 14] = [
-    r"\mbox", r"\hbox", r"\fbox", r"\textrm", r"\textbf", r"\textit", r"\textsf",
-    r"\texttt", r"\textsc", r"\textnormal", r"\textup", r"\textmd", r"\textsl", r"\emph",
+    r"\mbox",
+    r"\hbox",
+    r"\fbox",
+    r"\textrm",
+    r"\textbf",
+    r"\textit",
+    r"\textsf",
+    r"\texttt",
+    r"\textsc",
+    r"\textnormal",
+    r"\textup",
+    r"\textmd",
+    r"\textsl",
+    r"\emph",
 ];
 
 /// Whether `node` opens a text-mode island inside math: `\text{…}` (its own `text_mode`
@@ -51,7 +63,9 @@ pub fn convert(src: &str, mode: Mode) -> Conversion {
     let mut edits = Vec::new();
     symbols(tree.root_node(), src, false, mode, &mut edits);
     let tier3 = match mode {
-        Mode::Ascii => residuals(src, &edits),
+        Mode::Ascii => {
+            irreducible_residuals(src, |pos| edits.iter().any(|e| e.range.contains(&pos)))
+        }
         Mode::Pretty => Vec::new(),
     };
     Conversion {
@@ -111,32 +125,4 @@ fn reverse_word(word: Range<usize>, src: &str, edits: &mut Vec<Edit>) {
             });
         }
     }
-}
-
-/// Collect every maximal run of non-ASCII the sweep left unconverted as a tier-3 site,
-/// making `--ascii` total-or-error. Every glyph with a reverse name is spliced in place
-/// (a `word` scan can always split a run), so whatever remains — a nameless math glyph or
-/// any non-ASCII in prose/comments — has no output-preserving ASCII form: all Irreducible.
-fn residuals(src: &str, edits: &[Edit]) -> Vec<Tier3> {
-    let covered = |pos: usize| edits.iter().any(|e| e.range.contains(&pos));
-    let mut sites = Vec::new();
-    let mut run: Option<(usize, String)> = None;
-    let mut flush = |run: &mut Option<(usize, String)>| {
-        if let Some((start, text)) = run.take() {
-            sites.push(Tier3 {
-                range: start..start + text.len(),
-                text,
-                kind: Tier3Kind::Irreducible,
-            });
-        }
-    };
-    for (i, c) in src.char_indices() {
-        if !c.is_ascii() && !covered(i) {
-            run.get_or_insert((i, String::new())).1.push(c);
-        } else {
-            flush(&mut run);
-        }
-    }
-    flush(&mut run);
-    sites
 }

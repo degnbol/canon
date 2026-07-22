@@ -1,4 +1,5 @@
 pub mod edit;
+pub mod julia;
 pub mod latex;
 pub mod smartquote;
 pub mod symbols;
@@ -52,6 +53,35 @@ pub fn convert(src: &str, path: &Path, mode: Mode, fix: bool) -> Option<Conversi
     match path.extension().and_then(|e| e.to_str()) {
         Some("typ") => Some(typst::convert(src, mode, fix)),
         Some("tex") => Some(latex::convert(src, mode)),
+        Some("jl") => Some(julia::convert(src, mode)),
         _ => None,
     }
+}
+
+/// Collect every maximal run of non-ASCII the sweep left behind as an Irreducible tier-3
+/// site — the residual pass that makes `--ascii` total-or-error. A byte is *accounted* if
+/// it will be rewritten (covered by an edit) or is already reported as another tier-3 site;
+/// whatever non-ASCII remains has no output-preserving ASCII form (nameless glyphs, prose,
+/// out-of-fence identifiers). Shared by every language module's `--ascii` path.
+pub fn irreducible_residuals(src: &str, accounted: impl Fn(usize) -> bool) -> Vec<Tier3> {
+    let mut sites = Vec::new();
+    let mut run: Option<(usize, String)> = None;
+    let mut flush = |run: &mut Option<(usize, String)>| {
+        if let Some((start, text)) = run.take() {
+            sites.push(Tier3 {
+                range: start..start + text.len(),
+                text,
+                kind: Tier3Kind::Irreducible,
+            });
+        }
+    };
+    for (i, c) in src.char_indices() {
+        if !c.is_ascii() && !accounted(i) {
+            run.get_or_insert((i, String::new())).1.push(c);
+        } else {
+            flush(&mut run);
+        }
+    }
+    flush(&mut run);
+    sites
 }
