@@ -91,7 +91,9 @@ fn round_trip() {
 #[test]
 fn ascii_is_total_or_error() {
     // a fully-convertible file yields no tier-3 sites
-    assert!(convert(r"$\alpha$ and $\beta$", Mode::Ascii).tier3.is_empty());
+    assert!(convert(r"$\alpha$ and $\beta$", Mode::Ascii)
+        .tier3
+        .is_empty());
 
     // a non-ASCII glyph in prose has no output-preserving ASCII form
     let prose = convert("café", Mode::Ascii);

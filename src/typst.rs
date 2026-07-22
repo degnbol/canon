@@ -20,7 +20,15 @@ pub fn convert(src: &str, mode: Mode, fix: bool) -> Conversion {
     let mut edits = Vec::new();
     let mut equations = Vec::new();
     let mut strings = Vec::new();
-    symbols(&node, src, false, mode, &mut edits, &mut equations, &mut strings);
+    symbols(
+        &node,
+        src,
+        false,
+        mode,
+        &mut edits,
+        &mut equations,
+        &mut strings,
+    );
     punct(&node, src, &mut edits);
     quotes(&node, src, mode, fix, &mut edits);
     // --ascii is total-or-error: respell every quote glyph the simulation didn't straighten,
@@ -558,7 +566,10 @@ fn glyph_for(double: bool, open: bool) -> char {
 /// fixpoint (the set only shrinks). Returns a per-token "safe to straighten" flag (always
 /// false for ASCII tokens).
 fn decide(para: &[QToken]) -> Vec<bool> {
-    let mut set: Vec<bool> = para.iter().map(|t| t.glyph.is_some() && !t.opaque).collect();
+    let mut set: Vec<bool> = para
+        .iter()
+        .map(|t| t.glyph.is_some() && !t.opaque)
+        .collect();
     loop {
         let mut quoter = SmartQuoter::new();
         let mut bad = None;

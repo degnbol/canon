@@ -77,7 +77,10 @@ fn ascii_respells_glyphs_inside_poisoned_calls() {
         conv.output,
         "text #box[#(sym.quote.l.single)q#(sym.quote.r.single)] end"
     );
-    assert!(conv.tier3.is_empty(), "in-call glyphs must respell, not tier-3");
+    assert!(
+        conv.tier3.is_empty(),
+        "in-call glyphs must respell, not tier-3"
+    );
     // a leading apostrophe inside a footnote respells too (kept literal under --pretty)
     assert_eq!(
         ascii("word#footnote[’tis]"),
@@ -103,7 +106,10 @@ fn ascii_respells_glyphs_inside_equations() {
         conv.output,
         "$ #text[#(sym.quote.l.double)x#(sym.quote.r.double)] $"
     );
-    assert!(conv.tier3.is_empty(), "in-equation content glyphs must respell");
+    assert!(
+        conv.tier3.is_empty(),
+        "in-equation content glyphs must respell"
+    );
     // a glyph in a math *string* is data (`Str`, not `Text`) → no respelling, stays tier-3.
     let math_string = convert(r#"$"“x”"$"#, Mode::Ascii, false);
     assert!(
@@ -241,7 +247,10 @@ fn fix_composes_with_ascii() {
     // a correction under --ascii is respelled (total-ASCII preserved), in its fixed direction.
     let conv = convert("“word“", Mode::Ascii, true);
     assert_eq!(conv.output, "\"word#(sym.quote.r.double)");
-    assert!(conv.tier3.is_empty(), "a fixed glyph respells, never tier-3");
+    assert!(
+        conv.tier3.is_empty(),
+        "a fixed glyph respells, never tier-3"
+    );
     // an ambiguous glyph still respells in its *original* direction (not corrected).
     assert_eq!(fix_ascii("’tis"), "#(sym.quote.r.single)tis");
 }
