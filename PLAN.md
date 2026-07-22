@@ -125,10 +125,11 @@ behaviour-preserving form (currently quotes; typst#7615). Off by default. See
    split **3a NotImplementedYet** (a safe rewrite exists, not built yet — e.g. julia
    broadcast `.∉`, chained-comparison `∉`) vs **3b Irreducible** (no
    output-preserving ASCII form exists — e.g. typst en-then-em `–—`; permanent).
-5. **julia operators in, julia variable rename out.** `≤/∈/≠` ↔ `<=/in/!=` are 1:1
-   token equivalents (local, no scope) → in. `α↔alpha` is a bound-identifier rename
-   (all references + collisions + cross-file scope + ambiguity) → fails the fence →
-   LSP (`cclsp`), not `canon`.
+5. **julia operators in, julia greek names out.** `≤/∈/≠` ↔ `<=/in/!=` are 1:1
+   token equivalents (local, no scope) → in. Greek in variable/function names
+   (`alpha_0`→`α_0`, maths-as-code) is an opinionated bound-identifier rename (all
+   references + collisions + cross-file scope + ambiguity) → fails the fence → LSP
+   (`cclsp`), not `canon`.
 6. **inline↔func toggle → nvim-lua, not `canon`.** It has *no deterministic
    canonical form* (overload consistency, intent), so it can't be a sweep; it's a
    cursor point-op that vim.treesitter serves natively (parser + cursor + undo free),
