@@ -1,0 +1,14 @@
+#compdef canon
+# Completion for `canon` (config/canon/, installed as ~/.local/bin/canon).
+# Flags are a fixed set; language dispatch is by the FILE's extension, so the
+# positional arg is a plain file. Modes are named intents, not directions.
+
+_arguments -s \
+    '--pretty[semantic glyphs unicode, punctuation ASCII (default)]' \
+    '--ascii[everything ASCII; total-or-error]' \
+    {-w,--write}'[rewrite the file in place (default: preview diff)]' \
+    '--stdin-filepath[read stdin, write stdout; path sets the language only]:file:_files' \
+    '--fix[permit render-changing quote normalization (typst#7615)]' \
+    '(-h --help)'{-h,--help}'[show help]' \
+    '(-V --version)'{-V,--version}'[show version]' \
+    '*:file:_files'
