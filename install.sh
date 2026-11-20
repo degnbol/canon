@@ -10,7 +10,7 @@ for ext in typst latex; do
     [[ -f data/symbols_$ext.json ]] || ./data/symbols_$ext.json.py
 done
 
-cargo install --path . --locked --force   # → ~/.local/bin/canon
+cargo install --path . --locked   # → $CARGO_HOME/bin/canon
 
 completion=$(git root)/zsh/completion/fpath/_canon
 [[ -L $completion ]] || ln -s "$PWD/_canon" "$completion"
