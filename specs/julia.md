@@ -70,7 +70,7 @@ safe (precedence-correct, broadcast-correct). Never emit a fragile rewrite.
 - **Greek in variable/function names** (`alpha_0` → `α_0`, maths-as-code) — an
   *opinionated rename* of a bound identifier, not a token swap: all references +
   collision detection + cross-file/global scope, and ambiguous (`alpha = 3` — the letter,
-  or a name?). Fails local-syntactic → LSP territory (`cclsp`), not `canon`. This is *why*
+  or a name?). Fails local-syntactic → LSP territory, not `canon`. This is *why*
   typst/latex letters are in and julia letters are not: those are symbol literals, `α`
   here is a bound name.
 - **`inline↔function` toggle** — no deterministic canonical form (overload
