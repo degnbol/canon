@@ -1,5 +1,5 @@
 #compdef canon
-# Completion for `canon` (config/canon/, installed as ~/.local/bin/canon).
+# Zsh completion for `canon` (installed to $CARGO_HOME/bin). Put this file on fpath.
 # Flags are a fixed set; language dispatch is by the FILE's extension, so the
 # positional arg is a plain file. Modes are named intents, not directions.
 
