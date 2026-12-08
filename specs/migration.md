@@ -28,7 +28,7 @@
 
 - Build + install: `cargo install --path .` → `~/.local/bin/canon` (dotfiles
   convention: user-authored tool, symlink-or-install a binary onto PATH).
-- Symlink `_canon` into `zsh/completion/fpath/`.
+- Symlink `_canon` into `config/zsh/completion/fpath/`.
 - Run the generator only if the map isn't already checked in (it is → normally a
   no-op; the generator needs the `typst` binary present).
 - **No `update.sh` hook.** canon changes come from *us* editing + recompiling, so the

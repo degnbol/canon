@@ -12,5 +12,5 @@ done
 
 cargo install --path . --locked   # → $CARGO_HOME/bin/canon
 
-completion=$(git root)/zsh/completion/fpath/_canon
+completion=$(git root)/config/zsh/completion/fpath/_canon
 [[ -L $completion ]] || ln -s "$PWD/_canon" "$completion"
