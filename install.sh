@@ -1,8 +1,8 @@
 #!/usr/bin/env zsh
 # REQ: cargo
-# Build + install `canon`. The symbol maps
-# (data/symbols_*.json) are checked in and embedded at compile time; they are
-# only regenerated here when missing (regeneration needs the `typst` binary).
+# Build + install `canon`. The symbol maps (data/symbols_*.json) are checked in
+# and embedded at compile time; they are only regenerated here when missing
+# (regeneration needs the `typst` binary).
 set -euo pipefail
 cd ${0:A:h}
 
